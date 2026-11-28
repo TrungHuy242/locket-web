@@ -15,7 +15,7 @@ import { ErrorBoundary } from '../components/AppStatus.jsx';
 import { centerCrop, filteredCanvas } from '../lib/filters.js';
 import { createLiveFaceTracker, drawLookOnSquareCanvas, getLookThumbUrl } from '../lib/cameraLooks.js';
 import { getCameraTheme, renderThemedPhotoCanvas } from '../lib/cameraThemes.js';
-import { FILM_PRESETS, drawRetroDateStamp, formatQuartzDate, getFilmPreset } from '../lib/filmPresets.js';
+import { drawRetroDateStamp, formatQuartzDate, getFilmPreset } from '../lib/filmPresets.js';
 import { ASPECTS, defaultOptions, isSquareNative, loadStyle } from '../lib/boothConfig.js';
 import { playBeep, playShutter } from '../lib/boothAudio.js';
 import {
@@ -29,7 +29,7 @@ const loadBoothEditor = () => import('./Photobooth.jsx');
 const PhotoboothEditor = lazy(() => loadBoothEditor().then((m) => ({ default: m.PhotoboothEditor })));
 import { StylePicker } from './camera/StylePicker.jsx';
 import { CropSheet } from './camera/CropSheet.jsx';
-import { BoothOverlays, CaptionEditor, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
+import { BoothOverlays, CaptionEditor, CreativeToolsSheet, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
 import { DoodleOverlay, drawStrokesOnCanvas } from './camera/DoodleOverlay.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
 import { openSchedulePickerSheet } from './profile/ExclusiveSheets.jsx';
@@ -77,14 +77,14 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [progress, setProgress] = useState(null);      // upload fraction 0..1, then 'processing'
   const [spin, setSpin] = useState(0);
   const [draggingFile, setDraggingFile] = useState(false);
-  const [fitExpand, setFitExpand] = useState(false);
-  // Dual Camera PiP & Doodle Brush & Themed Frame & Film/CCD
+  // Dual Camera PiP & Doodle Brush & Themed Frame & Creative Tools Bottom Sheet
   const [dualCam, setDualCam] = useState(false);
   const [dualBusy, setDualBusy] = useState(null); // null | { step, count }
   const [doodleOpen, setDoodleOpen] = useState(false);
   const [themeFrameOn, setThemeFrameOn] = useState(true);
   const [filmId, setFilmId] = useState('none');
-  const [filmOpen, setFilmOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsThumb, setToolsThumb] = useState('');
   const activeFilm = getFilmPreset(filmId);
   const filmRef = useRef(activeFilm);
   filmRef.current = activeFilm;
@@ -1132,6 +1132,28 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     });
   };
 
+  const openCreativeTools = () => {
+    const v = videoRef.current;
+    if (cam.current.stream && v?.videoWidth) {
+      try {
+        const snap = document.createElement('canvas');
+        snap.width = snap.height = 160;
+        drawSquare(snap.getContext('2d'), v, v.videoWidth, v.videoHeight, 160, {
+          mirror: shouldMirror(),
+          zoomBy: digitalZoom(),
+        });
+        setToolsThumb(snap.toDataURL('image/jpeg', 0.72));
+      } catch {
+        setToolsThumb('');
+      }
+    } else {
+      setToolsThumb('');
+    }
+    setToolsOpen(true);
+  };
+
+  const hasCreativeActive = (mode === 'booth') || dualCam || !!activeLook || filmId !== 'none' || !!settings.filmDateStamp;
+
   const placeholder = preset ? (preset.type === 'time' ? clock(Date.now()) : preset.text || 'Thêm một tin nhắn') : 'Thêm một tin nhắn';
   const zoomScale = cam.current.caps.zoom ? 1 : zoom;
 
@@ -1140,7 +1162,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       <div className="cam-title" data-when="preview">Gửi đến...
         <button type="button" className="icon-btn pressable" aria-label="Lưu vào máy" onClick={() => { saveToDevice(); ui.success('Đã lưu vào máy'); }}><Icon name="download" /></button>
       </div>
-      <div ref={vfRef} className={`viewfinder ${mirrored ? 'mirror' : ''} ${fitExpand ? 'fit-contain' : ''} ${switching ? 'switching' : ''} ${draggingFile ? 'dropping' : ''}`}
+      <div ref={vfRef} className={`viewfinder ${mirrored ? 'mirror' : ''} ${switching ? 'switching' : ''} ${draggingFile ? 'dropping' : ''}`}
         style={{ '--zoom': zoomScale }} onPointerUp={onViewfinderUp}
         onDragOver={(e) => { if (!preview && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDraggingFile(true); } }}
         onDragLeave={() => setDraggingFile(false)}
@@ -1222,49 +1244,89 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         <div ref={flashRef} className="flash-overlay" />
         <div ref={recDotRef} className="rec-dot" hidden={!recording}>0:00</div>
 
-        {/* Minimalist iOS Locket Viewfinder Controls (matches 1922_cf9252ca.jpg 1:1):
-            Top-left: Flash (or Mic while recording) · Top-right: 1× · Bottom-center: Expand ↖↘ */}
-        {recording ? (
-          <button
-            type="button"
-            className={`vf-btn vf-tl mic ${settings.recordAudio ? 'on' : ''}`}
-            data-when="capture"
-            aria-label="Micro khi quay video"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => { e.stopPropagation(); toggleMicSetting(); }}
-          >
-            <Icon name={settings.recordAudio ? 'mic' : 'micOff'} />
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`vf-btn vf-tl flash ${flashOn ? 'on' : ''}`}
-            data-when="capture"
-            aria-label="Đèn flash"
-            onClick={() => setFlashOn((v) => !v)}
-          >
-            <Icon name={flashOn ? 'bolt' : 'boltOff'} />
-          </button>
-        )}
+        {/* 4 Clean Native Corner Buttons inside Viewfinder:
+            Top-Left: Mic · Top-Right: Zoom 1x/2x · Bottom-Left: Flash · Bottom-Right: Creative Tools ✨ */}
         <button
           type="button"
-          className="vf-btn vf-tr zoom"
+          className={`vf-btn vf-tl mic ${settings.recordAudio ? 'on' : ''}`}
+          data-when="capture"
+          aria-label={settings.recordAudio ? 'Tắt micro' : 'Bật micro'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); toggleMicSetting(); }}
+        >
+          <Icon name={settings.recordAudio ? 'mic' : 'micOff'} />
+        </button>
+
+        <button
+          type="button"
+          className={`vf-btn vf-tr zoom ${zoom > 1 ? 'on' : ''}`}
           data-when="capture"
           aria-label="Thu phóng"
-          onClick={() => { const z = zoom === 1 ? 2 : 1; setZoom(z); applyZoom(z); }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); const z = zoom === 1 ? 2 : 1; setZoom(z); applyZoom(z); }}
         >
           {zoom}×
         </button>
+
         <button
           type="button"
-          className={`vf-btn vf-bc fit ${fitExpand ? 'on' : ''}`}
+          className={`vf-btn vf-bl flash ${flashOn ? 'on' : ''}`}
           data-when="capture"
-          aria-label="Đổi tỉ lệ khung ngắm"
-          title="Vừa khung / Đầy khung"
-          onClick={() => setFitExpand((v) => !v)}
+          aria-label={flashOn ? 'Tắt đèn flash' : 'Bật đèn flash'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); setFlashOn((v) => !v); }}
         >
-          <Icon name={fitExpand ? 'shrink' : 'expand'} />
+          <Icon name={flashOn ? 'bolt' : 'boltOff'} />
         </button>
+
+        <button
+          type="button"
+          className={`vf-btn vf-br creative ${hasCreativeActive ? 'on' : ''}`}
+          data-when="capture"
+          aria-label="Hiệu ứng và Công cụ sáng tạo"
+          disabled={!!run || !!dualBusy}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); openCreativeTools(); }}
+        >
+          <Icon name="sparkles" />
+          {hasCreativeActive ? <i className="vf-active-dot" aria-hidden="true" /> : null}
+        </button>
+
+        {/* Compact top-center quick-dismiss pills for any active creative mode or Film/CCD filter */}
+        {!preview && !recording && hasCreativeActive ? (
+          <div
+            className="vf-active-badges"
+            data-when="capture"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            {mode === 'booth' ? (
+              <button type="button" className="vf-badge-chip" onClick={() => setMode('photo')}>
+                Photobooth <Icon name="closeSm" />
+              </button>
+            ) : null}
+            {mode === 'photo' && dualCam ? (
+              <button type="button" className="vf-badge-chip" onClick={() => setDualCam(false)}>
+                2 Camera <Icon name="closeSm" />
+              </button>
+            ) : null}
+            {activeLook ? (
+              <button type="button" className="vf-badge-chip" onClick={() => setActiveLook(null)}>
+                {activeLook.name} <Icon name="closeSm" />
+              </button>
+            ) : null}
+            {filmId !== 'none' ? (
+              <button type="button" className="vf-badge-chip" onClick={() => setFilmId('none')}>
+                {activeFilm.name} <Icon name="closeSm" />
+              </button>
+            ) : null}
+            {settings.filmDateStamp ? (
+              <button type="button" className="vf-badge-chip date" onClick={() => setSetting('filmDateStamp', false)}>
+                {formatQuartzDate()} <Icon name="closeSm" />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {preview && !preview.video && !doodleOpen ? (
           <div className="vf-preview-tools" data-when="preview">
@@ -1316,87 +1378,33 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           onCaptionInput={onCaptionInput} musicPlaying={previewMusicPlaying} onToggleMusic={togglePreviewMusic} />
       </div>
 
-      {/* Mode pills below viewfinder */}
-      <div className="cam-tool-strip" data-when="capture" role="toolbar" aria-label="Chế độ máy ảnh">
-        <button
-          type="button"
-          className={`cts-pill pressable ${filmOpen || filmId !== 'none' || settings.filmDateStamp ? 'on' : ''}`}
-          disabled={!!run || !!dualBusy}
-          onClick={() => setFilmOpen((v) => !v)}
-        >
-          <Icon name="film" />
-          <span>{filmId !== 'none' ? activeFilm.name : 'Film / CCD'}</span>
-        </button>
-        <button
-          type="button"
-          className={`cts-pill pressable ${dualCam && mode === 'photo' ? 'on' : ''}`}
-          disabled={!!run || !!dualBusy}
-          onClick={() => {
-            if (mode === 'booth') setMode('photo');
-            setDualCam((v) => !v);
-          }}
-        >
-          <Icon name="dualCam" />
-          <span>2 Camera</span>
-        </button>
-        {boothEnabled ? (
-          <button
-            type="button"
-            className={`cts-pill pressable ${mode === 'booth' ? 'on' : ''}`}
-            disabled={!!run || !!dualBusy}
-            onClick={() => {
-              const next = mode === 'booth' ? 'photo' : 'booth';
-              setMode(next);
-              if (next === 'booth') {
-                setDualCam(false);
-                loadBoothEditor().catch(() => {});
-              }
-            }}
-          >
-            <Icon name="grid" />
-            <span>Photobooth</span>
-          </button>
-        ) : null}
-        {looksEnabled ? (
-          <button
-            type="button"
-            className={`cts-pill pressable ${activeLook ? 'on' : ''}`}
-            onClick={openCameraLooks}
-          >
-            {activeLook ? (
-              <img className="cts-look-thumb" src={getLookThumbUrl(activeLook)} alt="" />
-            ) : (
-              <Icon name={aiLooksEnabled ? 'sparkles' : 'face'} />
-            )}
-            <span>{activeLook ? activeLook.name : 'Diện mạo'}</span>
-          </button>
-        ) : null}
-      </div>
-
-      {filmOpen ? (
-        <div className="film-strip" data-when="capture" role="radiogroup" aria-label="Bộ lọc màu Film / CCD">
-          {FILM_PRESETS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="radio"
-              aria-checked={filmId === f.id}
-              className={`film-chip ${filmId === f.id ? 'on' : ''}`}
-              onClick={() => { setFilmId(f.id); vibrate(6); }}
-            >
-              <i style={{ background: f.dot }} aria-hidden="true" />
-              {f.name}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`film-chip date-chip ${settings.filmDateStamp ? 'on' : ''}`}
-            onClick={() => { setSetting('filmDateStamp', !settings.filmDateStamp); vibrate(6); }}
-          >
-            Dấu ngày {settings.filmDateStamp ? 'ON' : 'OFF'}
-          </button>
-        </div>
-      ) : null}
+      <CreativeToolsSheet
+        open={toolsOpen && !preview}
+        onClose={() => setToolsOpen(false)}
+        mode={mode}
+        dualCam={dualCam}
+        boothEnabled={boothEnabled}
+        looksEnabled={looksEnabled}
+        activeLook={activeLook}
+        activeLookThumb={activeLook ? getLookThumbUrl(activeLook) : ''}
+        filmId={filmId}
+        filmDateStamp={!!settings.filmDateStamp}
+        previewThumb={toolsThumb}
+        onSelectStandard={() => { setMode('photo'); setDualCam(false); setActiveLook(null); }}
+        onSelectDual={() => { setMode('photo'); setDualCam(true); }}
+        onSelectBooth={() => { setDualCam(false); setMode('booth'); loadBoothEditor().catch(() => {}); }}
+        onOpenLooks={openCameraLooks}
+        onClearLook={() => setActiveLook(null)}
+        onSelectFilm={(id) => setFilmId(id)}
+        onToggleDateStamp={() => setSetting('filmDateStamp', !settings.filmDateStamp)}
+        onResetAll={() => {
+          setMode('photo');
+          setDualCam(false);
+          setActiveLook(null);
+          setFilmId('none');
+          if (settings.filmDateStamp) setSetting('filmDateStamp', false);
+        }}
+      />
 
       <div className="cam-controls" data-when="capture">
         <button type="button" className="cam-side cam-card-picker pressable" aria-label={mode === 'booth' ? 'Chọn 2–6 ảnh ghép Photobooth' : 'Chọn ảnh hoặc video từ thư viện'}

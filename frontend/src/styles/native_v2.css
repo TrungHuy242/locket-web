@@ -214,66 +214,127 @@
 }
 
 .home {
-  --vf-top: calc(var(--sat) + 54px + clamp(2px, 1.6cqh, 18px));
+  --vf-top: calc(var(--sat) + 56px + clamp(6px, 2.4cqh, 24px));
 }
 .page-camera .cam-controls[data-when="capture"] {
-  margin-top: clamp(8px, 1.8cqh, 18px);
+  margin-top: clamp(18px, 3.6cqh, 34px);
 }
 .page-camera .history-btn {
-  margin-top: clamp(6px, 1.4cqh, 14px);
-  margin-bottom: calc(var(--sab) + 72px);
+  margin-top: auto;
+  margin-bottom: calc(var(--sab) + 74px);
 }
 
-.viewfinder.fit-contain video.live,
-.viewfinder.fit-contain canvas.live-gl {
-  object-fit: contain;
-  background: #0c0c0e;
-}
 .viewfinder .vf-btn {
   z-index: 7;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  background: rgba(24, 24, 28, .48);
+  background: rgba(20, 20, 24, .54);
+  border: 1px solid rgba(255, 255, 255, .14);
   color: #ffffff;
+  transition: transform .18s var(--ease-ios), background .18s, color .18s, border-color .18s;
 }
+.viewfinder .vf-btn svg { width: 19px; height: 19px; }
 .viewfinder .vf-btn.vf-tl {
   top: 16px;
   left: 16px;
   bottom: auto;
   right: auto;
-  width: 40px;
-  height: 40px;
 }
 .viewfinder .vf-btn.vf-tr {
   top: 16px;
   right: 16px;
   bottom: auto;
   left: auto;
-  width: auto;
-  min-width: 38px;
-  height: 36px;
-  padding: 0 11px;
-  border-radius: 18px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 900;
-  letter-spacing: -.2px;
+  letter-spacing: -.3px;
 }
-.viewfinder .vf-btn.vf-bc {
-  bottom: 14px;
-  left: 50%;
+.viewfinder .vf-btn.vf-bl {
+  bottom: 16px;
+  left: 16px;
   top: auto;
   right: auto;
-  width: 36px;
-  height: 36px;
-  transform: translateX(-50%);
 }
-.viewfinder .vf-btn.vf-bc:active { transform: translateX(-50%) scale(.88); }
+.viewfinder .vf-btn.vf-br {
+  bottom: 16px;
+  right: 16px;
+  top: auto;
+  left: auto;
+}
 .viewfinder .vf-btn.on {
   color: #ffc72c;
   background: rgba(255, 199, 44, .22);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 199, 44, .48);
+  border-color: rgba(255, 199, 44, .56);
 }
 .viewfinder .vf-btn.tucked { opacity: 0; pointer-events: none; }
+
+.vf-active-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffc629;
+  box-shadow: 0 0 0 2px rgba(20, 20, 24, .9), 0 0 10px rgba(255, 198, 41, .95);
+  animation: dot-pulse 1.8s ease-in-out infinite;
+}
+@keyframes dot-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.22); opacity: 0.8; }
+}
+
+/* Compact quick-dismiss active badges at top-center inside viewfinder */
+.vf-active-badges {
+  position: absolute;
+  top: 18px;
+  left: 64px;
+  right: 64px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.vf-badge-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px 0 10px;
+  border-radius: 999px;
+  background: rgba(16, 16, 20, .68);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 198, 41, .45);
+  color: #ffe27a;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1;
+  transition: transform .16s var(--ease-ios), background .16s;
+}
+.vf-badge-chip:active { transform: scale(.92); }
+.vf-badge-chip svg { width: 12px; height: 12px; opacity: 0.85; }
+.vf-badge-chip.date {
+  font-family: 'Courier New', ui-monospace, monospace;
+  color: #ffb974;
+  border-color: rgba(255, 146, 43, .55);
+}
+
+/* Keep Photobooth bar cleanly below top-left Mic, top-center badges & top-right Zoom */
+.viewfinder .booth-bar {
+  top: 64px;
+  left: 16px;
+  right: 16px;
+  justify-content: center;
+  z-index: 7;
+}
 
 .vf-preview-ai-pill {
   position: absolute;
@@ -331,43 +392,283 @@
 .vf-ai-shimmer b { font-size: 17px; font-weight: 900; }
 .vf-ai-shimmer small { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .72); }
 
-/* Sleek Frosted Camera Tool Strip below Viewfinder */
-.cam-tool-strip {
-  margin-top: clamp(8px, 1.6cqh, 14px);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
-  border-radius: 20px;
-  background: rgba(34, 34, 38, .62);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, .08);
-  max-width: calc(100cqw - 20px);
-  overflow-x: auto;
-  scrollbar-width: none;
+/* Visual Creative Tools Bottom Sheet (Hiệu ứng & Công cụ) */
+.ct-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 66;
+  pointer-events: auto;
 }
-.cam-tool-strip::-webkit-scrollbar { display: none; }
-.cts-pill {
+.ct-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  opacity: 0;
+  transition: opacity .26s ease;
+}
+.ct-portal.in .ct-backdrop { opacity: 1; }
+.ct-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: min(76dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(24, 24, 27, 0.96);
+  backdrop-filter: blur(28px) saturate(1.4);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 30px 30px 0 0;
+  color: #fff;
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.62);
+  transform: translateY(100%);
+  transition: transform .38s var(--ease-ios);
+  will-change: transform;
+}
+.ct-portal.in .ct-sheet { transform: translateY(0); }
+@media (min-width: 769px) {
+  .ct-sheet {
+    left: 50%;
+    right: auto;
+    bottom: 24px;
+    width: min(460px, calc(100vw - 40px));
+    border-radius: 28px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    transform: translate(-50%, 28px) scale(.96);
+    opacity: 0;
+    transition: transform .3s var(--ease-ios), opacity .2s ease;
+  }
+  .ct-portal.in .ct-sheet { transform: translate(-50%, 0) scale(1); opacity: 1; }
+}
+.ct-grab {
   flex: none;
+  padding: 10px 0 6px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ct-grab i {
+  display: block;
+  width: 38px;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+}
+.ct-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 18px 10px;
+}
+.ct-head-title { display: flex; align-items: center; gap: 8px; }
+.ct-head-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: rgba(255, 198, 41, 0.18);
+  color: #ffc629;
+  display: grid;
+  place-items: center;
+}
+.ct-head-ic svg { width: 17px; height: 17px; }
+.ct-head h3 { font-size: 17px; font-weight: 900; letter-spacing: -.2px; }
+.ct-head-actions { display: flex; align-items: center; gap: 8px; }
+.ct-reset-btn {
   height: 30px;
   padding: 0 11px;
-  border-radius: 15px;
-  color: rgba(255, 255, 255, .82);
+  border-radius: 999px;
+  background: rgba(255, 198, 41, 0.16);
+  color: #ffd84d;
+  font-size: 12px;
+  font-weight: 800;
+}
+.ct-close-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.85);
+  display: grid;
+  place-items: center;
+}
+.ct-close-btn svg { width: 16px; height: 16px; }
+
+.ct-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 16px calc(var(--sab) + 18px);
+  scrollbar-width: none;
+}
+.ct-body::-webkit-scrollbar { display: none; }
+
+.ct-sec-label {
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.52);
+  margin: 10px 2px 8px;
+}
+.ct-sec-label:first-child { margin-top: 2px; }
+
+/* Group 1: Visual 2x2 Capture Modes */
+.ct-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+.ct-mode-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 10px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid rgba(255, 255, 255, 0.08);
+  color: #fff;
+  transition: border-color .18s, background .18s, transform .18s var(--ease-ios);
+}
+.ct-mode-card.on {
+  background: rgba(255, 198, 41, 0.14);
+  border-color: #ffc629;
+  box-shadow: 0 0 0 1px rgba(255, 198, 41, 0.25);
+}
+.ct-mode-art {
+  width: 100%;
+  height: 68px;
+  border-radius: 13px;
+  background: rgba(0, 0, 0, 0.28);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.ct-art-svg { width: 100%; height: 100%; display: block; }
+.ct-look-preview { width: 52px; height: 52px; object-fit: contain; }
+.ct-mode-name { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ct-check {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #ffc629;
+  color: #111;
+  display: grid;
+  place-items: center;
+}
+.ct-check svg { width: 13px; height: 13px; }
+.ct-check.ct-clear { background: rgba(24, 24, 28, 0.85); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); }
+
+/* Quartz Retro Date Stamp Row */
+.ct-date-row {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.ct-led-preview {
+  flex: none;
+  padding: 7px 9px;
+  border-radius: 11px;
+  background: #0d0d10;
+  border: 1px solid rgba(255, 146, 43, 0.35);
+}
+.ct-led-preview span {
+  font-family: 'Courier New', ui-monospace, monospace;
   font-size: 12.5px;
   font-weight: 800;
-  display: inline-flex;
+  letter-spacing: 0.04em;
+  color: #ff922b;
+  text-shadow: 0 0 8px rgba(255, 84, 0, 0.9), 0 0 2px rgba(255, 192, 120, 0.9);
+  white-space: nowrap;
+}
+.ct-date-meta { flex: 1; min-width: 0; }
+.ct-date-meta b { display: block; font-size: 13.5px; font-weight: 800; }
+.ct-date-meta small { display: block; font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.56); margin-top: 1px; }
+
+/* Group 2: Film & CCD Real Color Preview Cards */
+.ct-film-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+.ct-film-card {
+  display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 5px;
-  transition: background .18s, color .18s;
+  color: rgba(255, 255, 255, 0.78);
 }
-.cts-pill svg { width: 15px; height: 15px; }
-.cts-pill.cts-pill-icon { padding: 0 9px; }
-.cts-pill.on {
-  background: rgba(255, 199, 44, .22);
-  color: #ffd84d;
+.ct-film-card.on { color: #ffe27a; }
+.ct-film-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 15px;
+  overflow: hidden;
+  background: #141418;
+  border: 2px solid rgba(255, 255, 255, 0.12);
+  transition: border-color .18s, transform .18s var(--ease-ios);
 }
-.cts-look-thumb { width: 18px; height: 18px; object-fit: contain; }
+.ct-film-card.on .ct-film-thumb {
+  border-color: #ffc629;
+  box-shadow: 0 0 0 2px rgba(255, 198, 41, 0.28);
+}
+.ct-film-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.ct-film-thumb.f-disposable::after,
+.ct-film-thumb.f-kodak_gold::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 85% 15%, rgba(255, 120, 40, 0.24), transparent 55%);
+  pointer-events: none;
+}
+.ct-film-thumb.f-vhs_98::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
+  pointer-events: none;
+}
+.ct-film-check {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffc629;
+  color: #111;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.ct-film-check svg { width: 11px; height: 11px; }
+.ct-film-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
 
 /* Tilted 2-Photo Stack & Thin Gold Shutter (matches 1922) */
 .cam-card-picker {
@@ -2029,51 +2330,17 @@
 
 .vf-date-stamp {
   position: absolute;
-  right: 16px;
-  bottom: 16px;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
   z-index: 6;
   pointer-events: none;
   font-family: 'Courier New', ui-monospace, monospace;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 800;
   letter-spacing: 0.06em;
   color: #ff9f43;
   text-shadow: 0 0 10px rgba(255, 84, 0, 0.92), 0 0 3px rgba(255, 192, 120, 0.9);
-}
-
-.film-strip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: min(94vw, 420px);
-  overflow-x: auto;
-  padding: 2px 4px 4px;
-  scrollbar-width: none;
-}
-.film-strip::-webkit-scrollbar { display: none; }
-.film-chip {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 12px;
-  font-weight: 700;
-}
-.film-chip i { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
-.film-chip.on {
-  background: rgba(255, 198, 41, 0.22);
-  border-color: rgba(255, 198, 41, 0.72);
-  color: #ffe27a;
-}
-.film-chip.date-chip.on {
-  background: rgba(255, 130, 30, 0.24);
-  border-color: rgba(255, 146, 43, 0.8);
-  color: #ffb974;
 }
 
 /* Dynamic 9:19.5 Lockscreen Wallpaper Sheet */
