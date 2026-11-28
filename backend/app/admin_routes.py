@@ -83,9 +83,19 @@ def _verify_gate_token(token: Optional[str]) -> bool:
     return _verify_token(token, purpose="gate")
 
 
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff[:64]
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri[:64]
+    return request.client.host if request.client else "?"
+
+
 def _throttle_gate(request: Request, limit: int = 10, window: int = 600) -> bool:
     """Return False when caller exceeded secret-path probes (silent 404 to prevent discovery)."""
-    key = request.client.host if request.client else "?"
+    key = _client_ip(request)
     now = time.time()
     with _gate_attempts_lock:
         if len(_gate_attempts) > 1000:
@@ -102,7 +112,7 @@ def _throttle_gate(request: Request, limit: int = 10, window: int = 600) -> bool
 
 
 def _throttle_admin_login(request: Request, limit: int = 6, window: int = 300) -> None:
-    key = request.client.host if request.client else "?"
+    key = _client_ip(request)
     now = time.time()
     with _admin_attempts_lock:
         if len(_admin_attempts) > 1000:
@@ -216,7 +226,7 @@ def admin_login(body: AdminLoginBody, request: Request, response: Response):
         path="/",
     )
     response.delete_cookie(config.ADMIN_GATE_COOKIE, path="/")
-    admin_store.append_audit("password", "admin.login", detail=f"ip={request.client.host if request.client else '?'}")
+    admin_store.append_audit("password", "admin.login", detail=f"ip={_client_ip(request)}")
     return {"ok": True, "isAdmin": True, "via": "password"}
 
 
@@ -477,7 +487,8 @@ async def admin_diagnostics(actor: str = Depends(require_admin)):
 
     async def _check_weather():
         w = await tools.lookup_weather(q="Hà Nội")
-        return f"{w.get('city', 'Hà Nội')} · {w.get('temp', '?')}°C ({w.get('condition', '')})"
+        desc = w.get("desc") or ""
+        return f"{w.get('city', 'Hà Nội')} · {w.get('temp', '?')}°C" + (f" ({desc})" if desc else "")
 
     async def _check_music():
         tracks = await tools.trending_music(3)

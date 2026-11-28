@@ -1,15 +1,25 @@
-// Personal Locket Recap & Statistics modal (total counts, posting streaks, 12-month bar chart, top friends).
+// Personal Locket Recap & Statistics modal:
+// - Posting streaks + Locket Gold Streak Restoration
+// - 12-month bar chart & top friends
+// - Client-side Monthly / Yearly Video Recap exporter (canvas.captureStream + MediaRecorder)
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar } from '../components/Avatar.jsx';
+import { downloadBlob, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
+import { renderRecapVideo } from '../lib/recapVideo.js';
+import { getSettings } from '../lib/settings.js';
 import { nav } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
 import { Spinner, StateView } from '../ui/kit.jsx';
+import { openLocketGoldSheet, useHasGold } from './profile/GoldSheets.jsx';
 
 function RecapBody({ close }) {
+  const hasGold = useHasGold();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const [exportState, setExportState] = useState(null); // { pct, label } | null
 
   const load = () => {
     setError('');
@@ -18,6 +28,59 @@ function RecapBody({ close }) {
 
   useEffect(() => { load(); }, []);
 
+  const handleRestoreStreak = async () => {
+    if (!hasGold) {
+      close();
+      openLocketGoldSheet('Khôi phục chuỗi ngày đăng (Streak Restoration) là đặc quyền dành cho thành viên Locket Gold!');
+      return;
+    }
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const res = await api.restoreStreak();
+      vibrate([12, 30, 12]);
+      if (res?.stats) setData(res.stats);
+      else load();
+      ui.success(`Đã khôi phục chuỗi ngày ${res?.restoredDate || 'hôm qua'} thành công!`);
+    } catch (err) {
+      ui.error(err.message || 'Không khôi phục được chuỗi');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleExportVideo = async (scope) => {
+    if (exportState || !data) return;
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    setExportState({ pct: 0.02, label: 'Đang lấy danh sách khoảnh khắc…' });
+    try {
+      const query = scope === 'month' ? { year, month, kind: 'photo', limit: 30 } : { year, kind: 'photo', limit: 40 };
+      let res = await api.memories(query);
+      let list = res?.moments || [];
+      if (!list.length && scope === 'month') {
+        res = await api.memories({ kind: 'photo', limit: 20 });
+        list = res?.moments || [];
+      }
+      const { blob, ext } = await renderRecapVideo({
+        moments: list,
+        stats: data,
+        title: scope === 'month' ? `Recap Tháng ${month}/${year}` : `Locket Recap ${year}`,
+        subtitle: scope === 'month' ? `Tháng ${month} năm ${year}` : `Một năm đầy kỷ niệm (${year})`,
+        watermark: getSettings().watermark !== false,
+        onProgress: (pct, label) => setExportState({ pct, label }),
+      });
+      downloadBlob(blob, `locket-recap-${scope === 'month' ? `${year}-${month}` : year}.${ext}`);
+      vibrate([12, 40, 12]);
+      ui.success('Đã xuất Video Recap về thiết bị!');
+    } catch (err) {
+      ui.error(err.message || 'Không tạo được Video Recap');
+    } finally {
+      setExportState(null);
+    }
+  };
+
   if (!data && !error) return <div className="empty" style={{ padding: '48px 0' }}><Spinner size="lg" /></div>;
   if (!data) return <StateView icon="chart" tone="error" title="Không tải được thống kê" text={error} action="Thử lại" onAction={load} />;
 
@@ -25,7 +88,7 @@ function RecapBody({ close }) {
 
   return (
     <div className="recap">
-      <div className="sheet-title">Thống kê Locket</div>
+      <div className="sheet-title">Thống kê &amp; Recap</div>
       <div className="sheet-sub">Tổng hợp từ {data.total} khoảnh khắc đã đồng bộ của bạn</div>
 
       <div className="recap-cards">
@@ -49,6 +112,48 @@ function RecapBody({ close }) {
           <span>Ngày có kỷ niệm</span>
           <small>Chuỗi chung: {data.currentStreak} ngày</small>
         </div>
+      </div>
+
+      {/* Gold Streak Restoration Card */}
+      <div className="recap-action-card">
+        <div className="rac-left">
+          <span className="rac-badge"><Icon name="flame" /></span>
+          <div>
+            <b>Khôi phục chuỗi (Locket Gold)</b>
+            <small>
+              {data.canRestoreStreak
+                ? 'Bạn bỏ lỡ hôm qua? Khôi phục ngay để giữ nguyên chuỗi đăng liên tiếp!'
+                : `Chuỗi của bạn đang an toàn${data.restoredDays?.length ? ` · Đã dùng ${data.restoredDays.length} lần bảo vệ` : ''}.`}
+            </small>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-gold btn-sm"
+          disabled={restoring || !data.canRestoreStreak}
+          onClick={handleRestoreStreak}
+        >
+          {restoring ? 'Đang xử lý…' : hasGold ? 'Khôi phục' : 'Mở Gold'}
+        </button>
+      </div>
+
+      {/* Video Recap Exporter */}
+      <div className="recap-video-box">
+        <div className="section-label" style={{ marginTop: 0 }}><Icon name="film" /> Xuất Video Recap</div>
+        <div className="recap-video-btns">
+          <button type="button" className="btn btn-gold btn-sm" disabled={!!exportState} onClick={() => handleExportVideo('month')}>
+            <Icon name="play" /> Video tháng này
+          </button>
+          <button type="button" className="btn btn-dark btn-sm" disabled={!!exportState} onClick={() => handleExportVideo('year')}>
+            <Icon name="sparkles" /> Video năm {new Date().getFullYear()}
+          </button>
+        </div>
+        {exportState ? (
+          <div className="recap-prog">
+            <div className="recap-prog-bar"><i style={{ width: `${Math.round(exportState.pct * 100)}%` }} /></div>
+            <small>{exportState.label} ({Math.round(exportState.pct * 100)}%)</small>
+          </div>
+        ) : null}
       </div>
 
       <div className="section-label"><Icon name="chart" /> 12 tháng gần nhất</div>

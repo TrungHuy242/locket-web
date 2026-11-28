@@ -97,19 +97,39 @@ export const api = {
   logout: () => request('POST', '/api/auth/logout'),
 
   me: () => request('GET', '/api/me'),
+  getPrefs: () => request('GET', '/api/me/prefs'),
+  savePrefs: (patch) => request('PUT', '/api/me/prefs', patch),
+  restoreStreak: (date = null) => request('POST', '/api/me/streak-restore', {
+    ...(date ? { date } : {}),
+    tz: -new Date().getTimezoneOffset(),
+  }),
   updateName: (firstName, lastName) => request('PATCH', '/api/me', { firstName, lastName }),
   updateBirthdate: (birthdate) => request('PATCH', '/api/me/birthdate', { birthdate }),
   updateEmail: (email) => request('PATCH', '/api/me/email', { email }),
   syncGoldBadge: (enabled) => request('POST', '/api/me/badge', { enabled }),
   changePassword: (newPassword) => request('POST', '/api/me/password', { newPassword }),
   sendPasswordReset: () => request('POST', '/api/me/password-reset'),
-  rollcall: () => request('GET', '/api/rollcall'),
-  serverFilters: () => request('GET', '/api/filters'),
-  aiLook: async ({ imageBlob, prompt = '', lookId = '' }) => {
+  rollcall: (force = false) => request('GET', `/api/rollcall${force ? '?refresh=true' : ''}`),
+  postRollcall: ({ image = null, momentId = '', caption = '' }) => {
     const form = new FormData();
-    form.append('image', imageBlob, 'selfie.jpg');
+    if (image) form.append('image', image, 'rollcall.jpg');
+    if (momentId) form.append('momentId', momentId);
+    if (caption) form.append('caption', caption);
+    return request('POST', '/api/rollcall', form);
+  },
+  friendDistances: ({ lat, lon, share = true, city = '' }) => {
+    const params = new URLSearchParams({ lat: String(lat), lon: String(lon), share: share ? 'true' : 'false' });
+    if (city) params.set('city', city);
+    return request('GET', `/api/friends/distances?${params}`);
+  },
+  serverFilters: () => request('GET', '/api/filters'),
+  aiLook: async ({ imageBlob, image, prompt = '', lookId = '' }) => {
+    const blob = imageBlob || image;
+    if (!blob) throw new ApiError('Chưa có ảnh để biến hóa AI.', 422);
+    const form = new FormData();
+    form.append('image', blob, 'selfie.jpg');
     if (prompt) form.append('prompt', prompt);
-    if (lookId) form.append('look_id', lookId);
+    if (lookId) form.append('lookId', lookId);
     let res;
     try {
       res = await fetch('/api/tools/ai-look', {
@@ -200,6 +220,25 @@ export const api = {
   },
   syncStatus: () => request('GET', '/api/sync/status'),
   syncNow: () => request('POST', '/api/sync/now'),
+  getWallpaperToken: () => request('GET', '/api/me/wallpaper-token'),
+  rotateWallpaperToken: () => request('POST', '/api/me/wallpaper-token'),
+  listScheduled: () => request('GET', '/api/scheduled'),
+  scheduleMoment: ({ image, sendAt, caption = '', preset = '', overlayMeta = null, recipients = [], isPrivate = false }) => {
+    const form = new FormData();
+    form.append('image', image, 'scheduled.jpg');
+    form.append('sendAt', String(Math.round(sendAt)));
+    form.append('caption', caption || '');
+    form.append('preset', preset || '');
+    if (overlayMeta) form.append('overlay_meta', JSON.stringify(overlayMeta));
+    form.append('recipients', JSON.stringify(recipients || []));
+    form.append('private', isPrivate ? 'true' : 'false');
+    return upload('/api/scheduled', form);
+  },
+  cancelScheduled: (id) => request('DELETE', `/api/scheduled/${enc(id)}`),
+  pushVapidKey: () => request('GET', '/api/push/vapid-key'),
+  pushSubscribe: (subscription) => request('POST', '/api/push/subscribe', subscription),
+  pushUnsubscribe: (endpoint = '') => request('POST', '/api/push/unsubscribe', { endpoint }),
+  pushTest: () => request('POST', '/api/push/test'),
   postMoment: ({ image, video, caption, preset, overlayMeta, recipients, isPrivate = false, fromBooth = false, videoMirror = false, videoStart = 0, videoLength = 0, onProgress }) => {
     const form = new FormData();
     if (image) form.append('image', image, 'moment.jpg');

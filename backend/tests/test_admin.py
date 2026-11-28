@@ -90,11 +90,19 @@ class _MockUserProvider(Provider):
         self._me["badge"] = "locket_gold" if enabled else None
         return {"ok": True, "badge": self._me["badge"], "syncedUpstream": True}
 
-    def rollcall(self, refresh: bool = False) -> dict:
-        return {"posts": [{"id": "rc1", "user": {"uid": self.uid, "name": self._me["name"]}, "items": []}]}
+    def rollcall(self, force: bool = False) -> list:
+        self.last_rollcall_force = force
+        return [{"id": "rc1", "user": {"uid": self.uid, "name": self._me["name"]}, "image": "/api/media?u=https%3A%2F%2Fcdn.locketcamera.com%2Frc.jpg", "caption": "Tuần này", "createdAt": 1700000000000}]
 
     def server_filters(self) -> list:
         return [{"id": "f1", "name": "Warm Glow"}]
+
+    def post_moment(self, image: bytes, video=None, caption: str = "", preset=None, recipients=None, *, private: bool = False, overlay_meta=None) -> dict:
+        self.last_posted = {"caption": caption, "size": len(image or b""), "private": private, "recipients": recipients or []}
+        return {"id": "m_posted_1", "image": "/api/media?u=https%3A%2F%2Fcdn.locketcamera.com%2Fposted.webp", "caption": caption, "createdAt": int(time.time() * 1000)}
+
+    def stats(self, tz_minutes: int = 0) -> dict:
+        return {"total": 5, "myStreak": 3, "myLongestStreak": 5, "currentStreak": 3, "activeDays": 4, "canRestoreStreak": False, "restoredDays": []}
 
     def logout(self) -> None:
         pass
@@ -603,7 +611,7 @@ def test_admin_v2_user_drawer_notes_whitelist_sort_and_diagnostics(isolated_data
     from backend.app import tools as tools_mod
 
     async def _fake_weather(q=""):
-        return {"city": "Hà Nội", "temp": 26, "condition": "Nắng nhẹ"}
+        return {"city": "Hà Nội", "temp": 26, "desc": "Nắng nhẹ"}
 
     async def _fake_music(limit=3):
         return [{"id": "1", "title": "Song"}]
@@ -619,6 +627,7 @@ def test_admin_v2_user_drawer_notes_whitelist_sort_and_diagnostics(isolated_data
     assert diag.status_code == 200
     checks = {ch["key"]: ch for ch in diag.json()["checks"]}
     assert checks["weather"]["ok"] is True
+    assert "Nắng nhẹ" in checks["weather"]["detail"]
     assert checks["music"]["ok"] is True
     assert checks["places"]["ok"] is True
 
@@ -815,6 +824,10 @@ def test_ai_looks_config_email_badge_rollcall_and_filters(isolated_data, monkeyp
     assert r_look.status_code == 200
     assert r_look.headers["content-type"] == "image/jpeg"
     assert r_look.content.startswith(b"\xff\xd8")
+    # Stage 1 check: ai_look recorded under ai_look (NOT weather!)
+    ov_ai = owner_client.get("/api/admin/overview").json()
+    assert ov_ai["totals"]["ai_look"] >= 1
+    assert ov_ai["totals"]["weather"] == 0
 
     # 6. Test /api/me/email, /api/me/badge (requires Gold), /api/rollcall, /api/filters
     assert user_client.patch("/api/me/email", json={"email": "not-an-email"}, headers=HEADERS).status_code == 422
@@ -829,9 +842,25 @@ def test_ai_looks_config_email_badge_rollcall_and_filters(isolated_data, monkeyp
     assert r_bg.status_code == 200
     assert r_bg.json()["badge"] == "locket_gold"
 
-    r_rc = user_client.get("/api/rollcall")
+    r_rc = user_client.get("/api/rollcall?refresh=true")
     assert r_rc.status_code == 200
     assert len(r_rc.json()["posts"]) == 1
+    assert r_rc.json()["posts"][0]["image"].startswith("/api/media")
+    assert main.store.get(sid_user).last_rollcall_force is True
+
+    # Stage 1 check: _throttle respects X-Forwarded-For per client IP
+    _reset_admin_limits()
+    from starlette.requests import Request as StarletteRequest
+    req_a = StarletteRequest({"type": "http", "headers": [(b"x-forwarded-for", b"203.0.113.10, 10.0.0.1")], "client": ("10.0.0.1", 1234)})
+    req_b = StarletteRequest({"type": "http", "headers": [(b"x-forwarded-for", b"203.0.113.20, 10.0.0.1")], "client": ("10.0.0.1", 1234)})
+    for _ in range(3):
+        main._throttle(req_a, limit=3, window=60)
+    try:
+        main._throttle(req_a, limit=3, window=60)
+        assert False, "expected 429 for req_a"
+    except main.HTTPException as exc:
+        assert exc.status_code == 429
+    main._throttle(req_b, limit=3, window=60)  # separate IP behind same proxy is not throttled!
 
     r_flt = user_client.get("/api/filters")
     assert r_flt.status_code == 200
@@ -870,6 +899,250 @@ def test_ai_looks_config_email_badge_rollcall_and_filters(isolated_data, monkeyp
     r_show = owner_client.post("/api/me/badge", json={"enabled": True}, headers=HEADERS)
     assert r_show.status_code == 200
     assert next(u for u in user_client.get("/api/friends").json()["friends"] if u["uid"] == "uid_owner")["badge"] == "locket_gold"
+
+
+def test_stage2_prefs_streak_restore_rollcall_and_distances(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    monkeypatch.setattr(config, "ADMIN_PATH", "portal-stage2-77")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "s2pass")
+    monkeypatch.setattr(config, "ADMIN_EMAILS", frozenset({"owner@example.com"}))
+    monkeypatch.setattr(config, "ADMIN_UIDS", frozenset({"uid_owner"}))
+
+    sid_user = main.store.new_id()
+    user_prov = _MockUserProvider("uid_reg", "reg@example.com", "Lan", "lan22")
+    main.store.register(sid_user, user_prov)
+
+    sid_owner = main.store.new_id()
+    owner_prov = _MockUserProvider("uid_owner", "owner@example.com", "Huy", "trunghuy")
+    main.store.register(sid_owner, owner_prov)
+
+    user_client = TestClient(main.app)
+    user_client.cookies.set(config.COOKIE_NAME, sid_user)
+
+    owner_client = TestClient(main.app)
+    owner_client.cookies.set(config.COOKIE_NAME, sid_owner)
+
+    # 1. Server-synced user preferences per uid (Camera Theme, Watermark, Ghost View, Close Friends)
+    p0 = user_client.get("/api/me/prefs").json()
+    assert p0["cameraTheme"] == "classic"
+    assert p0["watermark"] is True
+    assert p0["ghostView"] is False
+
+    p1 = user_client.put(
+        "/api/me/prefs",
+        json={
+            "cameraTheme": "film35",
+            "watermark": False,
+            "ghostView": True,
+            "filmDateStamp": True,
+            "closeFriends": [{"id": "g1", "name": "Hội bạn thân", "uids": ["uid_owner"]}],
+        },
+        headers=HEADERS,
+    )
+    assert p1.status_code == 200
+    body1 = p1.json()
+    assert body1["cameraTheme"] == "film35"
+    assert body1["watermark"] is False
+    assert body1["ghostView"] is True
+    assert body1["filmDateStamp"] is True
+    assert len(body1["closeFriends"]) == 1
+    # Isolated per uid: owner still sees default prefs
+    assert owner_client.get("/api/me/prefs").json()["cameraTheme"] == "classic"
+
+    # 2. Streak Restoration is Gold-only
+    r_sr_free = user_client.post("/api/me/streak-restore", json={"tz": 420}, headers=HEADERS)
+    assert r_sr_free.status_code == 403
+
+    r_sr_gold = owner_client.post("/api/me/streak-restore", json={"tz": 420}, headers=HEADERS)
+    assert r_sr_gold.status_code == 200
+    assert r_sr_gold.json()["ok"] is True
+    assert len(r_sr_gold.json()["restoredDays"]) >= 1
+
+    # 3. Post Weekly Rollcall using an uploaded JPEG image -> visible in GET /api/rollcall
+    import io
+    from PIL import Image as PilImage
+
+    buf = io.BytesIO()
+    PilImage.new("RGB", (64, 64), (255, 198, 41)).save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+
+    r_rc_post = owner_client.post(
+        "/api/rollcall",
+        data={"caption": "Rollcall cuối tuần vui quá!"},
+        files={"image": ("rc.jpg", jpg_bytes, "image/jpeg")},
+        headers=HEADERS,
+    )
+    assert r_rc_post.status_code == 200
+    assert r_rc_post.json()["post"]["caption"] == "Rollcall cuối tuần vui quá!"
+
+    rc_feed = user_client.get("/api/rollcall").json()["posts"]
+    assert any(p.get("caption") == "Rollcall cuối tuần vui quá!" for p in rc_feed)
+
+    # 4. Friend distances (Haversine Hà Nội <-> TP.HCM ~1136 km)
+    owner_client.get("/api/friends/distances", params={"lat": 21.0285, "lon": 105.8542, "share": "true"})
+    r_dist = user_client.get("/api/friends/distances", params={"lat": 10.7769, "lon": 106.7009, "share": "true"})
+    assert r_dist.status_code == 200
+    rows = r_dist.json()["distances"]
+    owner_row = next((r for r in rows if r["user"]["uid"] == "uid_owner"), None)
+    assert owner_row is not None
+    assert 1100 <= owner_row["km"] <= 1200
+
+
+def test_stage3_lockscreen_wallpaper_and_scheduled_locket(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    from PIL import Image as PilImage
+    import io
+    from backend.app import scheduler as sched_mod
+
+    sid = main.store.new_id()
+    prov = _MockUserProvider("uid_s3", "s3@example.com", "Huy", "huy_s3")
+    main.store.register(sid, prov)
+
+    client = TestClient(main.app)
+    client.cookies.set(config.COOKIE_NAME, sid)
+
+    # 1. Dynamic 9:19.5 Lockscreen Wallpaper via logged-in session AND revocable iOS Shortcuts token
+    r_tok1 = client.get("/api/me/wallpaper-token")
+    assert r_tok1.status_code == 200
+    tok1 = r_tok1.json()["token"]
+    assert len(tok1) >= 20
+
+    # Fetch without cookie using ?token= (simulating iOS Shortcuts)
+    anon = TestClient(main.app)
+    r_wp = anon.get(f"/api/tools/lockscreen-wallpaper?token={tok1}&tz=420")
+    assert r_wp.status_code == 200
+    assert r_wp.headers["content-type"] == "image/jpeg"
+    img = PilImage.open(io.BytesIO(r_wp.content))
+    assert img.size == (1170, 2532)
+
+    # Rotating token revokes old token immediately
+    r_tok2 = client.post("/api/me/wallpaper-token", headers=HEADERS)
+    assert r_tok2.status_code == 200
+    tok2 = r_tok2.json()["token"]
+    assert tok2 != tok1
+    assert anon.get(f"/api/tools/lockscreen-wallpaper?token={tok1}").status_code == 401
+    assert anon.get(f"/api/tools/lockscreen-wallpaper?token={tok2}").status_code == 200
+
+    # Cookie-authenticated wallpaper preview also works
+    assert client.get("/api/tools/lockscreen-wallpaper").status_code == 200
+
+    # 2. Scheduled Locket: enqueue, preview image, auto-dispatch at due time, delete
+    buf = io.BytesIO()
+    PilImage.new("RGB", (128, 128), (120, 180, 255)).save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+
+    past_ms = int(time.time() * 1000) - 60_000
+    r_bad = client.post(
+        "/api/scheduled",
+        data={"sendAt": str(past_ms), "caption": "Quá khứ"},
+        files={"image": ("s.jpg", jpg_bytes, "image/jpeg")},
+        headers=HEADERS,
+    )
+    assert r_bad.status_code == 422
+
+    future_ms = int(time.time() * 1000) + 120_000
+    r_ok = client.post(
+        "/api/scheduled",
+        data={"sendAt": str(future_ms), "caption": "Chúc buổi sáng vui vẻ!"},
+        files={"image": ("s.jpg", jpg_bytes, "image/jpeg")},
+        headers=HEADERS,
+    )
+    assert r_ok.status_code == 200
+    job = r_ok.json()["job"]
+    assert job["status"] == "pending"
+
+    r_img = client.get(job["imageUrl"])
+    assert r_img.status_code == 200
+    assert r_img.headers["content-type"] == "image/jpeg"
+
+    # Not due yet -> 0 processed
+    assert sched_mod.process_due_jobs(now_ms=future_ms - 5_000) == 0
+    # Due now -> auto-posts to provider and marks sent!
+    assert sched_mod.process_due_jobs(now_ms=future_ms + 5_000) == 1
+    assert prov.last_posted["caption"] == "Chúc buổi sáng vui vẻ!"
+
+    jobs_after = client.get("/api/scheduled").json()["jobs"]
+    assert jobs_after[0]["id"] == job["id"]
+    assert jobs_after[0]["status"] == "sent"
+    assert jobs_after[0]["momentId"] == "m_posted_1"
+
+    assert client.delete(f"/api/scheduled/{job['id']}", headers=HEADERS).status_code == 200
+    assert client.get("/api/scheduled").json()["jobs"] == []
+
+
+def test_stage4_webpush_vapid_subscribe_and_send(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    from backend.app import webpush as wp_mod
+
+    sid = main.store.new_id()
+    main.store.register(sid, _MockUserProvider("uid_push", "push@example.com", "Huy", "huypush"))
+    client = TestClient(main.app)
+    client.cookies.set(config.COOKIE_NAME, sid)
+
+    # 1. Auto-generates & persists EC P-256 VAPID keypair
+    r_k1 = client.get("/api/push/vapid-key")
+    assert r_k1.status_code == 200
+    k1 = r_k1.json()
+    assert k1["enabled"] is True
+    assert len(k1["publicKey"]) >= 80
+    assert k1["subscribedCount"] == 0
+    # Stable across subsequent calls
+    assert client.get("/api/push/vapid-key").json()["publicKey"] == k1["publicKey"]
+
+    # 2. Invalid subscription rejected -> 422
+    assert client.post("/api/push/subscribe", json={"endpoint": "http://bad"}, headers=HEADERS).status_code == 422
+
+    # 3. Valid subscription stored
+    sub_payload = {
+        "endpoint": "https://fcm.googleapis.com/fcm/send/test-sub-123456",
+        "keys": {
+            "p256dh": "BOr7fakeKeyBase64UrlEncodedLengthAtLeast32Chars",
+            "auth": "fakeAuthSecret1234",
+        },
+    }
+    r_sub = client.post("/api/push/subscribe", json=sub_payload, headers=HEADERS)
+    assert r_sub.status_code == 200
+    assert r_sub.json()["subscribedCount"] == 1
+
+    # 4. Real Web Push send path invoked via pywebpush (mocked network call)
+    sent_calls = []
+
+    def _fake_webpush(*, subscription_info, data, vapid_private_key, vapid_claims, ttl=0, timeout=0):
+        sent_calls.append({"sub": subscription_info, "data": data, "priv": vapid_private_key, "claims": vapid_claims})
+
+    monkeypatch.setattr(wp_mod, "_pywebpush_send", _fake_webpush)
+    monkeypatch.setattr(wp_mod, "_HAS_WEBPUSH", True)
+
+    r_test = client.post("/api/push/test", headers=HEADERS)
+    assert r_test.status_code == 200
+    assert r_test.json()["ok"] is True
+    assert r_test.json()["sent"] == 1
+    assert len(sent_calls) == 1
+    assert sent_calls[0]["sub"]["endpoint"] == sub_payload["endpoint"]
+    assert "Locket Web Push" in sent_calls[0]["data"]
+
+    # 5. Expired 410 Gone subscription is pruned automatically
+    class _FakeResp:
+        status_code = 410
+
+    def _fake_gone(**kwargs):
+        exc = wp_mod.WebPushException("Gone")
+        exc.response = _FakeResp()
+        raise exc
+
+    monkeypatch.setattr(wp_mod, "_pywebpush_send", _fake_gone)
+    res_gone = wp_mod.send_push_to_uid("uid_push", "Title", "Body")
+    assert res_gone["pruned"] == 1
+    assert wp_mod.list_subscriptions("uid_push") == []
+
+    # 6. Subscribe again then unsubscribe cleanly
+    client.post("/api/push/subscribe", json=sub_payload, headers=HEADERS)
+    r_unsub = client.post("/api/push/unsubscribe", json={"endpoint": sub_payload["endpoint"]}, headers=HEADERS)
+    assert r_unsub.status_code == 200
+    assert r_unsub.json()["subscribedCount"] == 0
+
+
+
 
 
 

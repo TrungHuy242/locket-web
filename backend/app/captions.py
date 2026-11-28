@@ -11,7 +11,7 @@ from . import config
 
 SUPPORTED_TYPES = (
     "standard", "time", "static_content", "music", "review", "location", "weather",
-    "streak", "star_sign", "locket_count",
+    "streak", "star_sign", "locket_count", "battery", "distance",
 )
 HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 WEATHER_SYMBOLS = frozenset({
@@ -55,7 +55,7 @@ def presets() -> list:
 def is_valid(key: Optional[str]) -> bool:
     if not key:
         return False
-    if key in ("standard", "music", "review", "location", "weather", "time", "streak", "star_sign", "locket_count"):
+    if key in ("standard", "music", "review", "location", "weather", "time", "streak", "star_sign", "locket_count", "battery", "distance"):
         return True
     return key in _raw() and _raw()[key].get("type") in SUPPORTED_TYPES
 
@@ -118,5 +118,20 @@ def sanitize_overlay_meta(raw: Optional[dict]) -> Optional[dict]:
     count = raw.get("count")
     if isinstance(count, (int, float)) and 0 <= int(count) <= 999999:
         out["count"] = int(count)
+
+    battery = raw.get("battery")
+    if isinstance(battery, dict):
+        lvl = battery.get("level")
+        if isinstance(lvl, (int, float)) and 0 <= int(lvl) <= 100:
+            out["battery"] = {"level": int(lvl), "charging": bool(battery.get("charging", False))}
+
+    distance = raw.get("distance")
+    if isinstance(distance, dict):
+        km = distance.get("km")
+        if isinstance(km, (int, float)) and 0 <= float(km) <= 45000:
+            out["distance"] = {
+                "km": round(float(km), 1),
+                "peerName": str(distance.get("peerName") or "").strip()[:48],
+            }
 
     return out or None

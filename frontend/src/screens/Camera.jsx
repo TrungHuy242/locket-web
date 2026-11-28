@@ -14,6 +14,8 @@ import { Spinner } from '../ui/kit.jsx';
 import { ErrorBoundary } from '../components/AppStatus.jsx';
 import { centerCrop, filteredCanvas } from '../lib/filters.js';
 import { createLiveFaceTracker, drawLookOnSquareCanvas, getLookThumbUrl } from '../lib/cameraLooks.js';
+import { getCameraTheme, renderThemedPhotoCanvas } from '../lib/cameraThemes.js';
+import { FILM_PRESETS, drawRetroDateStamp, formatQuartzDate, getFilmPreset } from '../lib/filmPresets.js';
 import { ASPECTS, defaultOptions, isSquareNative, loadStyle } from '../lib/boothConfig.js';
 import { playBeep, playShutter } from '../lib/boothAudio.js';
 import {
@@ -28,15 +30,20 @@ const PhotoboothEditor = lazy(() => loadBoothEditor().then((m) => ({ default: m.
 import { StylePicker } from './camera/StylePicker.jsx';
 import { CropSheet } from './camera/CropSheet.jsx';
 import { BoothOverlays, CaptionEditor, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
+import { DoodleOverlay, drawStrokesOnCanvas } from './camera/DoodleOverlay.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
+import { openSchedulePickerSheet } from './profile/ExclusiveSheets.jsx';
 
 export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPosted, onOpenHistory }) {
   const user = useApp((s) => s.user);
+  const isAdmin = useApp((s) => s.isAdmin);
   const friends = useApp((s) => s.friends);
   const boothEnabled = useSiteConfig((s) => s.features.photobooth);
   const looksEnabled = useSiteConfig((s) => s.features.cameraLooks !== false);
   const aiLooksEnabled = useSiteConfig((s) => !!s.aiLooksEnabled);
   const settings = useSettings();
+  const hasGold = !!(user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const activeCamTheme = getCameraTheme(settings.cameraTheme, hasGold);
 
   const vfRef = useRef(null);
   const videoRef = useRef(null);
@@ -71,6 +78,16 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [spin, setSpin] = useState(0);
   const [draggingFile, setDraggingFile] = useState(false);
   const [fitExpand, setFitExpand] = useState(false);
+  // Dual Camera PiP & Doodle Brush & Themed Frame & Film/CCD
+  const [dualCam, setDualCam] = useState(false);
+  const [dualBusy, setDualBusy] = useState(null); // null | { step, count }
+  const [doodleOpen, setDoodleOpen] = useState(false);
+  const [themeFrameOn, setThemeFrameOn] = useState(true);
+  const [filmId, setFilmId] = useState('none');
+  const [filmOpen, setFilmOpen] = useState(false);
+  const activeFilm = getFilmPreset(filmId);
+  const filmRef = useRef(activeFilm);
+  filmRef.current = activeFilm;
   // AR Face Looks ("Diện mạo") & Gemini Nano Banana AI Looks
   const [activeLook, setActiveLook] = useState(null);
   const [lookManual, setLookManual] = useState({ dx: 0, dy: 0, scale: 1, rot: 0 });
@@ -181,8 +198,19 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       if (document.hidden) stop();
       else if (activeRef.current && !previewRef.current && !editorRef.current && !cam.current.stream) start();
     };
+    const onPageHide = () => stop();
+    const onPageShow = () => {
+      if (!document.hidden && activeRef.current && !previewRef.current && !editorRef.current && !cam.current.stream) start();
+    };
     document.addEventListener('visibilitychange', onVisibility);
-    return () => { document.removeEventListener('visibilitychange', onVisibility); stop(); };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      stop();
+    };
   }, [start, stop]);
 
   const flip = useCallback(async () => {
@@ -245,11 +273,14 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setPreset(null);
     setSelected(new Set());
     setSending('idle');
+    setDoodleOpen(false);
+    setThemeFrameOn(!!media.framed);
     stop();
   }, [stop, stopPreviewMusic]);
 
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
+    setDoodleOpen(false);
     setPreview((p) => {
       if (p) { if (p.imageUrl) URL.revokeObjectURL(p.imageUrl); if (p.videoUrl) URL.revokeObjectURL(p.videoUrl); }
       return null;
@@ -457,13 +488,72 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   };
   const onBoothLook = useCallback((look) => setBoothLook(look), []);
 
-  /* ------------------------------------------------ photo */
-  const takePhoto = useCallback(async () => {
+  /* ------------------------------------------------ photo & dual camera */
+  const composeDualPip = (mainCanvas, pipCanvas) => {
+    const out = document.createElement('canvas');
+    out.width = out.height = PHOTO_SIZE;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(mainCanvas, 0, 0, PHOTO_SIZE, PHOTO_SIZE);
+    const pw = Math.round(PHOTO_SIZE * 0.30);
+    const ph = Math.round(PHOTO_SIZE * 0.37);
+    const px = Math.round(PHOTO_SIZE * 0.045);
+    const py = Math.round(PHOTO_SIZE * 0.045);
+    const r = Math.round(PHOTO_SIZE * 0.036);
+    const rr = (x, y, w, h, rad) => {
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rad);
+      ctx.arcTo(x + w, y + h, x, y + h, rad);
+      ctx.arcTo(x, y + h, x, y, rad);
+      ctx.arcTo(x, y, x + w, y, rad);
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 8;
+    ctx.fillStyle = '#000';
+    rr(px, py, pw, ph, r);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    rr(px, py, pw, ph, r);
+    ctx.clip();
+    const sw = pipCanvas.width || PHOTO_SIZE;
+    const sh = pipCanvas.height || PHOTO_SIZE;
+    const targetRatio = pw / ph;
+    const srcRatio = sw / sh;
+    let sx = 0; let sy = 0; let cw = sw; let ch = sh;
+    if (srcRatio > targetRatio) { cw = sh * targetRatio; sx = (sw - cw) / 2; }
+    else { ch = sw / targetRatio; sy = (sh - ch) / 2; }
+    ctx.drawImage(pipCanvas, sx, sy, cw, ch, px, py, pw, ph);
+    ctx.restore();
+
+    ctx.save();
+    rr(px, py, pw, ph, r);
+    ctx.strokeStyle = 'rgba(255,255,255,0.94)';
+    ctx.lineWidth = Math.round(PHOTO_SIZE * 0.0085);
+    ctx.stroke();
+    ctx.restore();
+    return out;
+  };
+
+  const buildPhotoOutput = useCallback(async (cleanCanvas, withFrame) => {
+    const useFrame = !!(withFrame && activeCamTheme?.frameStyle);
+    const outCanvas = useFrame
+      ? renderThemedPhotoCanvas(cleanCanvas, activeCamTheme, { watermark: getSettings().watermark !== false })
+      : cleanCanvas;
+    const blob = await toBlob(outCanvas);
+    return { canvas: outCanvas, blob, framed: useFrame };
+  }, [activeCamTheme]);
+
+  const captureSingleFrame = useCallback(async () => {
     const c = cam.current;
     const video = videoRef.current;
-    if (!c.stream || !video?.videoWidth) { ui.warning('Camera chưa sẵn sàng'); return; }
+    if (!c.stream || !video?.videoWidth) return null;
     let undoFlash = () => {};
-    let rawCanvas;
+    let frameCanvas;
     try {
       if (flashOn) {
         if (c.caps.torch && c.track) {
@@ -471,7 +561,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           undoFlash = () => c.track?.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
           await wait(260);
         } else {
-          // front camera / desktop: light the face with the screen, like iOS Retina Flash
           const glow = document.createElement('div');
           glow.className = 'screen-flash';
           document.getElementById('layers')?.appendChild(glow);
@@ -480,23 +569,147 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           await wait(280);
         }
       }
-      rawCanvas = document.createElement('canvas');
-      rawCanvas.width = rawCanvas.height = PHOTO_SIZE;
-      drawSquare(rawCanvas.getContext('2d'), video, video.videoWidth, video.videoHeight, PHOTO_SIZE, { mirror: shouldMirror(), zoomBy: digitalZoom() });
+      const film = filmRef.current;
+      if (film && film.filterId !== 'none') {
+        frameCanvas = filteredCanvas(video, {
+          filter: film.filterId,
+          amount: 0.92,
+          width: PHOTO_SIZE,
+          height: PHOTO_SIZE,
+          crop: centerCrop(video.videoWidth, video.videoHeight, 1, digitalZoom()),
+          mirror: shouldMirror(),
+        });
+      } else {
+        frameCanvas = document.createElement('canvas');
+        frameCanvas.width = frameCanvas.height = PHOTO_SIZE;
+        drawSquare(frameCanvas.getContext('2d'), video, video.videoWidth, video.videoHeight, PHOTO_SIZE, { mirror: shouldMirror(), zoomBy: digitalZoom() });
+      }
       if (activeLookRef.current) {
-        drawLookOnSquareCanvas(rawCanvas.getContext('2d'), PHOTO_SIZE, activeLookRef.current, faceBoxRef.current, lookManualRef.current);
+        drawLookOnSquareCanvas(frameCanvas.getContext('2d'), PHOTO_SIZE, activeLookRef.current, faceBoxRef.current, lookManualRef.current);
+      }
+      if (getSettings().filmDateStamp) {
+        drawRetroDateStamp(frameCanvas.getContext('2d'), PHOTO_SIZE);
       }
     } finally {
       undoFlash();
     }
     const fl = flashRef.current;
-    fl.classList.remove('blink');
-    void fl.offsetWidth;
-    fl.classList.add('blink');
+    fl?.classList.remove('blink');
+    void fl?.offsetWidth;
+    fl?.classList.add('blink');
     vibrate(12);
-    const image = await toBlob(rawCanvas);
-    if (image) enterPreview({ image, rawCanvas });
-  }, [enterPreview, flashOn]);
+    return frameCanvas;
+  }, [flashOn]);
+
+  const takeDualPhoto = useCallback(async () => {
+    if (dualBusy) return;
+    if (!cam.current.stream || !videoRef.current?.videoWidth) { ui.warning('Camera chưa sẵn sàng'); return; }
+    setDualBusy({ step: 1, count: 0, label: 'Đang chụp camera chính…' });
+    try {
+      const shotA = await captureSingleFrame();
+      if (!shotA) return;
+      let hasTwoCams = false;
+      try {
+        const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+        hasTwoCams = cams.length >= 2;
+      } catch { hasTwoCams = false; }
+
+      if (hasTwoCams) {
+        const c = cam.current;
+        c.facing = c.facing === 'user' ? 'environment' : 'user';
+        localStorage.setItem('locket.facing', c.facing);
+        setSwitching(true);
+        await start();
+      }
+      for (let n = 2; n > 0; n -= 1) {
+        setDualBusy({ step: 2, count: n, label: hasTwoCams ? 'Đang chuyển camera phụ…' : 'Đổi góc cho ảnh phụ…' });
+        await wait(700);
+      }
+      if (!(await waitReady())) { ui.warning('Camera phụ chưa sẵn sàng'); return; }
+      const shotB = await captureSingleFrame();
+      if (!shotB) return;
+      const cleanCanvas = composeDualPip(shotA, shotB);
+      const { canvas: outCanvas, blob, framed } = await buildPhotoOutput(cleanCanvas, !!activeCamTheme?.frameStyle);
+      if (blob) {
+        enterPreview({
+          image: blob,
+          rawCanvas: outCanvas,
+          cleanCanvas,
+          dualA: shotA,
+          dualB: shotB,
+          dualSwapped: false,
+          framed,
+        });
+      }
+    } finally {
+      setDualBusy(null);
+    }
+  }, [activeCamTheme, buildPhotoOutput, captureSingleFrame, dualBusy, enterPreview, start]);
+
+  const takePhoto = useCallback(async () => {
+    if (dualCam) {
+      await takeDualPhoto();
+      return;
+    }
+    const cleanCanvas = await captureSingleFrame();
+    if (!cleanCanvas) { ui.warning('Camera chưa sẵn sàng'); return; }
+    const { canvas: outCanvas, blob, framed } = await buildPhotoOutput(cleanCanvas, !!activeCamTheme?.frameStyle);
+    if (blob) enterPreview({ image: blob, rawCanvas: outCanvas, cleanCanvas, framed });
+  }, [activeCamTheme, buildPhotoOutput, captureSingleFrame, dualCam, enterPreview, takeDualPhoto]);
+
+  const toggleThemeFrame = useCallback(async () => {
+    const p = previewRef.current;
+    if (!p?.cleanCanvas || !activeCamTheme?.frameStyle) return;
+    const nextOn = !themeFrameOn;
+    setThemeFrameOn(nextOn);
+    const { canvas: outCanvas, blob, framed } = await buildPhotoOutput(p.cleanCanvas, nextOn);
+    if (!blob) return;
+    const nextUrl = URL.createObjectURL(blob);
+    setPreview((prev) => {
+      if (!prev) return prev;
+      if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl);
+      return { ...prev, image: blob, imageUrl: nextUrl, rawCanvas: outCanvas, framed };
+    });
+  }, [activeCamTheme, buildPhotoOutput, themeFrameOn]);
+
+  const swapDualPip = useCallback(async () => {
+    const p = previewRef.current;
+    if (!p?.dualA || !p?.dualB) return;
+    const nextSwap = !p.dualSwapped;
+    const cleanCanvas = nextSwap ? composeDualPip(p.dualB, p.dualA) : composeDualPip(p.dualA, p.dualB);
+    const { canvas: outCanvas, blob, framed } = await buildPhotoOutput(cleanCanvas, themeFrameOn);
+    if (!blob) return;
+    const nextUrl = URL.createObjectURL(blob);
+    setPreview((prev) => {
+      if (!prev) return prev;
+      if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl);
+      return { ...prev, image: blob, imageUrl: nextUrl, rawCanvas: outCanvas, cleanCanvas, dualSwapped: nextSwap, framed };
+    });
+  }, [buildPhotoOutput, themeFrameOn]);
+
+  const applyDoodleStrokes = useCallback(async (strokes) => {
+    setDoodleOpen(false);
+    const p = previewRef.current;
+    if (!p || !strokes?.length) return;
+    const base = p.rawCanvas || p.cleanCanvas;
+    if (!base) return;
+    const nextCanvas = document.createElement('canvas');
+    nextCanvas.width = base.width || PHOTO_SIZE;
+    nextCanvas.height = base.height || PHOTO_SIZE;
+    const ctx = nextCanvas.getContext('2d');
+    ctx.drawImage(base, 0, 0, nextCanvas.width, nextCanvas.height);
+    drawStrokesOnCanvas(ctx, nextCanvas.width, strokes);
+    const blob = await toBlob(nextCanvas);
+    if (!blob) return;
+    const nextUrl = URL.createObjectURL(blob);
+    setPreview((prev) => {
+      if (!prev) return prev;
+      if (prev.imageUrl) URL.revokeObjectURL(prev.imageUrl);
+      return { ...prev, image: blob, imageUrl: nextUrl, rawCanvas: nextCanvas, cleanCanvas: nextCanvas, framed: false };
+    });
+    setThemeFrameOn(false);
+    vibrate(10);
+  }, []);
 
   const triggerPhoto = takePhoto;
 
@@ -562,7 +775,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
 
     setAiBusy({ label });
     try {
-      const transformedBlob = await api.aiLook({ image: sourceBlob, lookId, prompt });
+      const transformedBlob = await api.aiLook({ imageBlob: sourceBlob, image: sourceBlob, lookId, prompt });
       const bmp = await createImageBitmap(transformedBlob);
       const rawCanvas = document.createElement('canvas');
       rawCanvas.width = rawCanvas.height = PHOTO_SIZE;
@@ -767,15 +980,15 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           onConfirm={async (rawCanvas) => {
             bitmap.close?.();
             ctl.close();
-            const image = await toBlob(rawCanvas);
-            if (image) enterPreview({ image, rawCanvas });
+            const { canvas: outCanvas, blob, framed } = await buildPhotoOutput(rawCanvas, !!activeCamTheme?.frameStyle);
+            if (blob) enterPreview({ image: blob, rawCanvas: outCanvas, cleanCanvas: rawCanvas, framed });
           }}
         />
       ), { full: true, onClose: () => bitmap.close?.() });
     } catch {
       ui.warning(/hei[cf]/i.test(file.type + file.name) ? 'Trình duyệt này không đọc được ảnh HEIC. Hãy chọn ảnh JPEG/PNG hoặc mở trang bằng Safari.' : 'Không đọc được ảnh này');
     }
-  }, [enterPreview, onVideoFile]);
+  }, [activeCamTheme, buildPhotoOutput, enterPreview, onVideoFile]);
 
   const onFile = (e) => {
     const file = e.target.files?.[0];
@@ -820,7 +1033,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setSending('sending');
     let caption = (captionRef.current?.textContent || '').trim();
     if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
-    else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'custom'].includes(preset.type)) caption = preset.text;
+    else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(preset.type)) caption = preset.text;
     try {
       let image = preview.image;
       if (preview.library && trimStart > 0 && clipRef.current && preview.decodable) image = await stillAt(clipRef.current.v, trimStart);
@@ -874,7 +1087,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       <StylePicker current={preset} onPick={(p) => {
         setPreset(p);
         if (captionRef.current) {
-          if (p && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'custom', 'time'].includes(p.type)) {
+          if (p && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom', 'time'].includes(p.type)) {
             captionRef.current.textContent = p.text || '';
           } else if (!p) {
             // keep user-typed caption when simply resetting style
@@ -896,6 +1109,27 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       getSelection().addRange(range);
     }
     if (!el.textContent.trim()) el.textContent = '';
+  };
+
+  const scheduleSend = () => {
+    if (!preview || preview.video || sending !== 'idle') return;
+    openSchedulePickerSheet(async (sendAt) => {
+      let caption = (captionRef.current?.textContent || '').trim();
+      if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
+      else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(preset.type)) caption = preset.text;
+      await api.scheduleMoment({
+        image: preview.image,
+        sendAt,
+        caption,
+        preset: preset?.key || '',
+        overlayMeta: preset?.overlayMeta || null,
+        isPrivate: selected.has(SELF),
+        recipients: [...selected].filter((uid) => uid !== SELF),
+      });
+      vibrate([10, 30, 10]);
+      ui.success('Đã hẹn giờ gửi Locket! Quản lý trong Cài đặt → Locket hẹn giờ.', 2600);
+      exitPreview();
+    });
   };
 
   const placeholder = preset ? (preset.type === 'time' ? clock(Date.now()) : preset.text || 'Thêm một tin nhắn') : 'Thêm một tin nhắn';
@@ -921,7 +1155,17 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           const file = e.dataTransfer?.files?.[0];
           if (file) openPickedFile(file);
         }}>
-        <video ref={videoRef} className="live" playsInline muted autoPlay />
+        <video
+          ref={videoRef}
+          className="live"
+          style={activeFilm.css ? { filter: activeFilm.css } : undefined}
+          playsInline
+          muted
+          autoPlay
+        />
+        {!preview && settings.filmDateStamp ? (
+          <span className="vf-date-stamp" aria-hidden="true">{formatQuartzDate()}</span>
+        ) : null}
         {!preview && activeLook ? (
           <LiveLookOverlay
             look={activeLook}
@@ -951,6 +1195,12 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           onShotTime={onShotTime} onToggleSound={toggleSound} onTrim={onTrim} />
         {draggingFile ? <div className="vf-msg drop-hint"><b>Thả ảnh hoặc video vào đây</b><span>Hỗ trợ căn khung vuông 1:1</span></div> : null}
         {loadingFile ? <div className="vf-msg"><span className="spinner" /><span>Đang đọc video…</span></div> : null}
+        {dualBusy ? (
+          <div className="dual-cam-banner" role="status">
+            {dualBusy.count > 0 ? <b>{dualBusy.count}</b> : <Spinner size="lg" />}
+            <span>{dualBusy.label}</span>
+          </div>
+        ) : null}
         {aiBusy ? (
           <div className="vf-ai-shimmer" role="status">
             <span className="vf-ai-orb"><Icon name="sparkles" /></span>
@@ -958,6 +1208,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
             <small>Gemini Nano Banana đang tạo diện mạo cho bạn</small>
           </div>
         ) : null}
+        <DoodleOverlay
+          active={doodleOpen && !!preview && !preview.video}
+          onCancel={() => setDoodleOpen(false)}
+          onApply={applyDoodleStrokes}
+        />
         {message && !preview && !aiBusy ? (
           <div className="vf-msg">
             <b>{message.title}</b><span>{message.body}</span>
@@ -1011,53 +1266,135 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           <Icon name={fitExpand ? 'shrink' : 'expand'} />
         </button>
 
-        {preview && !preview.video && looksEnabled && aiLooksEnabled ? (
-          <button
-            type="button"
-            className="vf-preview-ai-pill pressable"
-            data-when="preview"
-            onClick={openCameraLooks}
-          >
-            <Icon name="sparkles" /> Diện mạo AI
-          </button>
+        {preview && !preview.video && !doodleOpen ? (
+          <div className="vf-preview-tools" data-when="preview">
+            <button
+              type="button"
+              className="vf-tool-pill pressable"
+              onClick={() => setDoodleOpen(true)}
+            >
+              <Icon name="brush" /> Vẽ tay
+            </button>
+            {activeCamTheme?.frameStyle && preview.cleanCanvas ? (
+              <button
+                type="button"
+                className={`vf-tool-pill pressable ${themeFrameOn ? 'on' : ''}`}
+                onClick={toggleThemeFrame}
+              >
+                <Icon name="sparkles" /> Khung {themeFrameOn ? 'Bật' : 'Tắt'}
+              </button>
+            ) : null}
+            {preview.dualA && preview.dualB ? (
+              <button
+                type="button"
+                className="vf-tool-pill pressable"
+                onClick={swapDualPip}
+              >
+                <Icon name="dualCam" /> Đổi góc
+              </button>
+            ) : null}
+            {looksEnabled && aiLooksEnabled ? (
+              <button
+                type="button"
+                className="vf-tool-pill pressable"
+                onClick={openCameraLooks}
+              >
+                <Icon name="sparkles" /> AI
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="vf-tool-pill pressable"
+              onClick={scheduleSend}
+            >
+              <Icon name="clockSchedule" /> Hẹn giờ
+            </button>
+          </div>
         ) : null}
 
         <CaptionEditor preview={preview} preset={preset} placeholder={placeholder} captionRef={captionRef}
           onCaptionInput={onCaptionInput} musicPlaying={previewMusicPlaying} onToggleMusic={togglePreviewMusic} />
       </div>
 
-      {/* Minimalist mode pills below viewfinder — zero filter/theme clutter */}
-      {(boothEnabled || looksEnabled) ? (
-        <div className="cam-tool-strip" data-when="capture" role="toolbar" aria-label="Chế độ máy ảnh">
-          {boothEnabled ? (
+      {/* Mode pills below viewfinder */}
+      <div className="cam-tool-strip" data-when="capture" role="toolbar" aria-label="Chế độ máy ảnh">
+        <button
+          type="button"
+          className={`cts-pill pressable ${filmOpen || filmId !== 'none' || settings.filmDateStamp ? 'on' : ''}`}
+          disabled={!!run || !!dualBusy}
+          onClick={() => setFilmOpen((v) => !v)}
+        >
+          <Icon name="film" />
+          <span>{filmId !== 'none' ? activeFilm.name : 'Film / CCD'}</span>
+        </button>
+        <button
+          type="button"
+          className={`cts-pill pressable ${dualCam && mode === 'photo' ? 'on' : ''}`}
+          disabled={!!run || !!dualBusy}
+          onClick={() => {
+            if (mode === 'booth') setMode('photo');
+            setDualCam((v) => !v);
+          }}
+        >
+          <Icon name="dualCam" />
+          <span>2 Camera</span>
+        </button>
+        {boothEnabled ? (
+          <button
+            type="button"
+            className={`cts-pill pressable ${mode === 'booth' ? 'on' : ''}`}
+            disabled={!!run || !!dualBusy}
+            onClick={() => {
+              const next = mode === 'booth' ? 'photo' : 'booth';
+              setMode(next);
+              if (next === 'booth') {
+                setDualCam(false);
+                loadBoothEditor().catch(() => {});
+              }
+            }}
+          >
+            <Icon name="grid" />
+            <span>Photobooth</span>
+          </button>
+        ) : null}
+        {looksEnabled ? (
+          <button
+            type="button"
+            className={`cts-pill pressable ${activeLook ? 'on' : ''}`}
+            onClick={openCameraLooks}
+          >
+            {activeLook ? (
+              <img className="cts-look-thumb" src={getLookThumbUrl(activeLook)} alt="" />
+            ) : (
+              <Icon name={aiLooksEnabled ? 'sparkles' : 'face'} />
+            )}
+            <span>{activeLook ? activeLook.name : 'Diện mạo'}</span>
+          </button>
+        ) : null}
+      </div>
+
+      {filmOpen ? (
+        <div className="film-strip" data-when="capture" role="radiogroup" aria-label="Bộ lọc màu Film / CCD">
+          {FILM_PRESETS.map((f) => (
             <button
+              key={f.id}
               type="button"
-              className={`cts-pill pressable ${mode === 'booth' ? 'on' : ''}`}
-              disabled={!!run}
-              onClick={() => {
-                const next = mode === 'booth' ? 'photo' : 'booth';
-                setMode(next);
-                if (next === 'booth') loadBoothEditor().catch(() => {});
-              }}
+              role="radio"
+              aria-checked={filmId === f.id}
+              className={`film-chip ${filmId === f.id ? 'on' : ''}`}
+              onClick={() => { setFilmId(f.id); vibrate(6); }}
             >
-              <Icon name="grid" />
-              <span>Photobooth</span>
+              <i style={{ background: f.dot }} aria-hidden="true" />
+              {f.name}
             </button>
-          ) : null}
-          {looksEnabled ? (
-            <button
-              type="button"
-              className={`cts-pill pressable ${activeLook ? 'on' : ''}`}
-              onClick={openCameraLooks}
-            >
-              {activeLook ? (
-                <img className="cts-look-thumb" src={getLookThumbUrl(activeLook)} alt="" />
-              ) : (
-                <Icon name={aiLooksEnabled ? 'sparkles' : 'face'} />
-              )}
-              <span>{activeLook ? activeLook.name : 'Diện mạo'}</span>
-            </button>
-          ) : null}
+          ))}
+          <button
+            type="button"
+            className={`film-chip date-chip ${settings.filmDateStamp ? 'on' : ''}`}
+            onClick={() => { setSetting('filmDateStamp', !settings.filmDateStamp); vibrate(6); }}
+          >
+            Dấu ngày {settings.filmDateStamp ? 'ON' : 'OFF'}
+          </button>
         </div>
       ) : null}
 

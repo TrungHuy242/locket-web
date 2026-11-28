@@ -225,6 +225,20 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
                 if isinstance(meta.get("count"), int):
                     data["payload"] = {"count": meta["count"]}
                 overlay["alt_text"] = data.get("text") or ""
+            elif oid == "caption:battery":
+                bat = meta.get("battery") or {}
+                data["type"] = "battery"
+                data["icon"] = {"type": "sf_symbol", "data": "bolt.fill" if bat.get("charging") else "battery.100", "color": icon_color}
+                if isinstance(bat.get("level"), int):
+                    data["payload"] = {"level": bat["level"], "charging": bool(bat.get("charging"))}
+                overlay["alt_text"] = data.get("text") or ""
+            elif oid == "caption:distance":
+                dist = meta.get("distance") or {}
+                data["type"] = "distance"
+                data["icon"] = {"type": "sf_symbol", "data": "location.fill", "color": icon_color}
+                if isinstance(dist.get("km"), (int, float)):
+                    data["payload"] = {"km": dist["km"], "peerName": dist.get("peerName") or ""}
+                overlay["alt_text"] = data.get("text") or ""
             elif oid == "caption:standard" and meta.get("emoji"):
                 data["icon"] = {"type": "emoji", "data": meta["emoji"]}
                 overlay["alt_text"] = f"{meta['emoji']} {data.get('text') or ''}".strip()
@@ -588,11 +602,12 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
             self._filters_cache = (now, out)
         return out
 
-    def rollcall(self) -> list:
+    def rollcall(self, force: bool = False) -> list:
         now = time.time()
-        with self._state_lock:
-            if self._rollcall_cache and now - self._rollcall_cache[0] < 300:
-                return self._rollcall_cache[1]
+        if not force:
+            with self._state_lock:
+                if self._rollcall_cache and now - self._rollcall_cache[0] < 300:
+                    return self._rollcall_cache[1]
         self._token()
         posts = []
         try:

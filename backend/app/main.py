@@ -19,7 +19,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
@@ -32,7 +32,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from . import cache as disk_cache
-from . import captions, config, state_sync, tools, video
+from . import captions, config, scheduler, state_sync, tools, user_prefs, video, wallpaper, webpush
 from .admin_routes import is_request_admin, router as admin_router
 from .admin_store import admin_store
 from .providers.base import AuthExpired, Provider, ProviderError
@@ -93,9 +93,20 @@ class _SelectiveGZipMiddleware:
 async def _lifespan(_app: FastAPI):
     await run_in_threadpool(state_sync.start)
     await run_in_threadpool(admin_store.reload_from_disk)
+    scheduler.register_on_sent_hook(
+        lambda uid, info: webpush.send_push_to_uid(
+            uid,
+            "Đã đăng Locket hẹn giờ!",
+            info.get("caption") or "Khoảnh khắc hẹn giờ của bạn vừa được chia sẻ lên Locket.",
+            url="/",
+            tag="locket-scheduled",
+        )
+    )
+    await run_in_threadpool(scheduler.start)
     try:
         yield
     finally:
+        await run_in_threadpool(scheduler.stop)
         await _close_media_client()
         await run_in_threadpool(admin_store.flush)
         await run_in_threadpool(state_sync.stop)
@@ -231,8 +242,18 @@ _attempts: dict = defaultdict(deque)
 _attempts_lock = threading.Lock()
 
 
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff[:64]
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri[:64]
+    return request.client.host if request.client else "?"
+
+
 def _throttle(request: Request, limit: int = 8, window: int = 300) -> None:
-    key = request.client.host if request.client else "?"
+    key = _client_ip(request)
     now = time.time()
     with _attempts_lock:
         if len(_attempts) > 2000:
@@ -365,7 +386,7 @@ def login(body: LoginBody, request: Request, response: Response):
 
     store.register(sid, provider)
     _set_cookie(response, request, sid)
-    client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "")
+    client_ip = _client_ip(request)
     admin_store.record_login(user, email=email_clean, ip=client_ip, invited=used_invite)
     enriched = dict(user or {})
     gold = admin_store.gold_info(uid, email_clean, is_admin=is_adm, native_badge=enriched.get("badge"))
@@ -500,9 +521,114 @@ def update_gold_badge(body: ToggleBody, request: Request, p: Provider = Depends(
     }
 
 
+class StreakRestoreBody(BaseModel):
+    date: Optional[str] = Field(default=None, max_length=10)
+    tz: int = Field(default=0, ge=-840, le=840)
+
+
+@app.get("/api/me/prefs")
+def get_my_prefs(p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    return user_prefs.get_prefs(uid)
+
+
+@app.put("/api/me/prefs")
+def put_my_prefs(patch: dict, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    return user_prefs.update_prefs(uid, patch)
+
+
+@app.post("/api/me/streak-restore")
+def restore_my_streak(body: StreakRestoreBody, request: Request, p: Provider = Depends(current)):
+    me_info = _enrich_me(p.me(), request, p)
+    if not (me_info.get("gold") or {}).get("active"):
+        raise HTTPException(status_code=403, detail="Tính năng Khôi phục chuỗi chỉ dành cho thành viên Locket Gold.")
+    uid, _ = provider_identity(p)
+    uid = uid or str(me_info.get("uid") or "")
+    try:
+        restored_date, days = user_prefs.restore_streak_day(uid, body.date, tz_minutes=body.tz)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    stats_out = None
+    try:
+        stats_out = p.stats(tz_minutes=body.tz)
+    except Exception:
+        stats_out = None
+    return {"ok": True, "restoredDate": restored_date, "restoredDays": days, "stats": stats_out}
+
+
 @app.get("/api/rollcall")
-def get_rollcall(p: Provider = Depends(current)):
-    return _with_public_badges({"posts": p.rollcall()})
+def get_rollcall(refresh: bool = False, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    upstream = p.rollcall(force=refresh) or []
+    allowed = {uid} if uid else set()
+    try:
+        fr = p.friends() or {}
+        for f in fr.get("friends") or []:
+            if f.get("uid"):
+                allowed.add(str(f["uid"]))
+    except Exception:
+        pass
+    local_posts = user_prefs.list_rollcall_posts(allowed)
+    merged = list(local_posts)
+    seen = {str(x.get("id") or "") for x in merged}
+    for item in upstream:
+        iid = str((item or {}).get("id") or "")
+        if iid not in seen:
+            merged.append(item)
+            seen.add(iid)
+    merged.sort(key=lambda x: int((x or {}).get("createdAt") or 0), reverse=True)
+    return _with_public_badges({"posts": merged[:30]})
+
+
+@app.post("/api/rollcall")
+def post_rollcall(
+    request: Request,
+    image: Optional[UploadFile] = File(None),
+    momentId: str = Form(""),
+    caption: str = Form(""),
+    p: Provider = Depends(current),
+):
+    me_info = _enrich_me(p.me(), request, p)
+    clean_cap = (caption or "").strip()[:200]
+    img_url = ""
+    posted_mid = ""
+    if image is not None:
+        raw_img = _clean_image(_read_upload(image, config.MAX_IMAGE_BYTES), 1020, "WEBP")
+        rc_caption = f"Rollcall tuần · {clean_cap}" if clean_cap else "Rollcall tuần"
+        posted = p.post_moment(raw_img, None, rc_caption[:300], None, [], private=False)
+        img_url = str((posted or {}).get("image") or "")
+        posted_mid = str((posted or {}).get("id") or "")
+        uid, _ = provider_identity(p)
+        admin_store.record_event(uid, "photo")
+    elif momentId.strip():
+        m = p.moment(momentId.strip())
+        img_url = str((m or {}).get("image") or "")
+        posted_mid = str((m or {}).get("id") or momentId.strip())
+    else:
+        raise HTTPException(status_code=422, detail="Hãy chụp hoặc chọn ảnh cho bài Rollcall tuần.")
+    if not img_url:
+        raise HTTPException(status_code=502, detail="Không lấy được ảnh bài Rollcall.")
+    post = user_prefs.add_rollcall_post(me_info, img_url, clean_cap or "Rollcall tuần của mình", posted_mid)
+    return _with_public_badges({"ok": True, "post": post})
+
+
+@app.get("/api/friends/distances")
+def get_friend_distances(
+    lat: float = Query(ge=-90, le=90),
+    lon: float = Query(ge=-180, le=180),
+    share: bool = True,
+    city: str = Query(default="", max_length=64),
+    p: Provider = Depends(current),
+):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    fr = (p.friends() or {}).get("friends") or []
+    rows = user_prefs.friend_distances(uid, lat, lon, fr, share=share, city=city)
+    return _with_public_badges({"distances": rows, "shared": bool(share)})
 
 
 @app.get("/api/filters")
@@ -533,7 +659,7 @@ def notifications(body: ToggleBody, p: Provider = Depends(current)):
 @app.post("/api/feedback")
 def submit_feedback(body: FeedbackBody, request: Request, p: Provider = Depends(current)):
     uid, email = provider_identity(p)
-    key = uid or (request.client.host if request.client else "?")
+    key = uid or _client_ip(request)
     now = time.time()
     with _fb_lock:
         bucket = _fb_attempts[key]
@@ -1234,8 +1360,229 @@ async def ai_look_transform(
         raise HTTPException(status_code=502, detail=str(exc) or "Không tạo được diện mạo AI lúc này.") from exc
 
     uid, _ = provider_identity(p)
-    admin_store.record_event(uid, "weather")
+    admin_store.record_event(uid, "ai_look")
     return Response(out_bytes, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------- Stage 3: Lockscreen Wallpaper & Scheduled Locket
+@app.get("/api/me/wallpaper-token")
+def get_wallpaper_token(request: Request, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    tok = user_prefs.get_or_create_wallpaper_token(uid)
+    base = str(request.base_url).rstrip("/")
+    return {"token": tok, "url": f"{base}/api/tools/lockscreen-wallpaper?token={tok}"}
+
+
+@app.post("/api/me/wallpaper-token")
+def rotate_wallpaper_token(request: Request, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    tok = user_prefs.rotate_wallpaper_token(uid)
+    base = str(request.base_url).rstrip("/")
+    return {"token": tok, "url": f"{base}/api/tools/lockscreen-wallpaper?token={tok}"}
+
+
+def _extract_upstream_media_url(raw_url: str) -> Optional[str]:
+    if not raw_url:
+        return None
+    if raw_url.startswith("/api/media"):
+        qs = parse_qs(urlparse(raw_url).query)
+        raw_url = (qs.get("u") or [""])[0]
+    parsed = urlparse(raw_url)
+    if parsed.scheme == "https" and _host_allowed(parsed.hostname or "") and parsed.port in (None, 443):
+        return raw_url
+    return None
+
+
+@app.get("/api/tools/lockscreen-wallpaper")
+async def lockscreen_wallpaper(
+    request: Request,
+    token: str = Query(default="", max_length=128),
+    tz: int = Query(default=420, ge=-840, le=840),
+):
+    """Generate a dynamic 1170x2532 (9:19.5) Lockscreen Wallpaper with latest Locket photo + streak.
+    Authenticates via browser session cookie OR ?token=<wallpaperToken> for iOS Shortcuts automation.
+    """
+    provider: Optional[Provider] = None
+    if token.strip():
+        uid = user_prefs.resolve_wallpaper_token(token.strip())
+        if not uid:
+            raise HTTPException(status_code=401, detail="Token hình nền không hợp lệ hoặc đã bị thu hồi.")
+        provider = await run_in_threadpool(store.get_provider_for_uid, uid)
+        if provider is None:
+            raise HTTPException(status_code=401, detail="Phiên Locket của bạn đã hết hạn. Hãy đăng nhập lại trên web.")
+    else:
+        sid = request.cookies.get(config.COOKIE_NAME)
+        provider = store.get(sid)
+        if provider is None:
+            raise HTTPException(status_code=401, detail="Phiên đăng nhập đã hết hạn.")
+
+    feed_data = await run_in_threadpool(provider.feed, None, 5, False)
+    moments = (feed_data or {}).get("moments") or []
+    latest = moments[0] if moments else None
+
+    streak = 0
+    try:
+        st = await run_in_threadpool(provider.stats, tz)
+        streak = int((st or {}).get("myStreak") or (st or {}).get("currentStreak") or 0)
+    except Exception:
+        streak = 0
+
+    photo_bytes: Optional[bytes] = None
+    sender_name = "Locket"
+    caption = ""
+    date_label = ""
+    if isinstance(latest, dict):
+        u_obj = latest.get("user") or {}
+        sender_name = str(u_obj.get("firstName") or u_obj.get("name") or "Bạn bè")
+        caption = str(latest.get("caption") or (latest.get("overlay") or {}).get("text") or "")
+        created = int(latest.get("createdAt") or 0)
+        if created:
+            dt = datetime.fromtimestamp(created / 1000.0, tz=timezone.utc)
+            local_dt = datetime.fromtimestamp((created / 1000.0) + tz * 60, tz=timezone.utc)
+            date_label = local_dt.strftime("%H:%M · %d/%m/%Y")
+            del dt
+        upstream_url = _extract_upstream_media_url(str(latest.get("image") or ""))
+        if upstream_url:
+            try:
+                client = _get_media_client()
+                resp = await client.get(upstream_url)
+                if resp.status_code == 200 and resp.headers.get("content-type", "").startswith("image/"):
+                    photo_bytes = resp.content[: config.MAX_IMAGE_BYTES]
+            except Exception as exc:
+                log.debug("Lockscreen wallpaper upstream photo fetch skipped: %s", exc)
+
+    jpg = await run_in_threadpool(
+        wallpaper.render_lockscreen_wallpaper,
+        photo_bytes,
+        sender_name=sender_name,
+        caption=caption,
+        streak=streak,
+        date_label=date_label,
+    )
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/scheduled")
+def get_scheduled_moments(p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    return {"jobs": scheduler.list_jobs(uid)}
+
+
+@app.post("/api/scheduled")
+def create_scheduled_moment(
+    image: UploadFile = File(...),
+    sendAt: int = Form(...),
+    caption: str = Form(""),
+    preset: str = Form(""),
+    overlay_meta: str = Form(""),
+    recipients: str = Form("[]"),
+    private: bool = Form(False),
+    p: Provider = Depends(current),
+):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    raw_img = _clean_image(_read_upload(image, config.MAX_IMAGE_BYTES), 1020, "JPEG")
+    try:
+        rec_list = json.loads(recipients or "[]")
+        if not isinstance(rec_list, list):
+            rec_list = []
+    except Exception:
+        rec_list = []
+    meta_obj = None
+    if overlay_meta.strip():
+        try:
+            meta_obj = captions.sanitize_overlay_meta(json.loads(overlay_meta))
+        except Exception:
+            meta_obj = None
+    try:
+        job = scheduler.enqueue_job(
+            uid,
+            raw_img,
+            send_at_ms=int(sendAt),
+            caption=caption,
+            preset=preset or None,
+            overlay_meta=meta_obj,
+            recipients=rec_list,
+            private=bool(private),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "job": job}
+
+
+@app.get("/api/scheduled/{job_id}/image")
+def get_scheduled_image(job_id: str, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    data = scheduler.get_job_image(uid, job_id)
+    if not data:
+        raise HTTPException(status_code=404, detail="Không tìm thấy ảnh hẹn giờ.")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.delete("/api/scheduled/{job_id}")
+def delete_scheduled_moment(job_id: str, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    ok = scheduler.cancel_job(uid, job_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Không tìm thấy lịch hẹn giờ này.")
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- Stage 4: Real Web Push (VAPID)
+class PushUnsubscribeBody(BaseModel):
+    endpoint: str = Field(default="", max_length=2000)
+
+
+@app.get("/api/push/vapid-key")
+def get_push_vapid_key(p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    return {
+        "enabled": webpush.is_available(),
+        "publicKey": webpush.public_key(),
+        "subscribedCount": len(webpush.list_subscriptions(uid)),
+    }
+
+
+@app.post("/api/push/subscribe")
+def subscribe_web_push(subscription: dict, request: Request, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    try:
+        count = webpush.save_subscription(uid, subscription, user_agent=request.headers.get("user-agent", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "subscribedCount": count}
+
+
+@app.post("/api/push/unsubscribe")
+def unsubscribe_web_push(body: PushUnsubscribeBody, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    count = webpush.remove_subscription(uid, body.endpoint)
+    return {"ok": True, "subscribedCount": count}
+
+
+@app.post("/api/push/test")
+async def test_web_push(p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    res = await run_in_threadpool(
+        webpush.send_push_to_uid,
+        uid,
+        "Locket Web Push đã sẵn sàng!",
+        "Bạn sẽ nhận thông báo tức thì khi có khoảnh khắc hẹn giờ hoặc cập nhật mới.",
+        url="/",
+        tag="locket-test",
+    )
+    if res.get("total", 0) == 0:
+        raise HTTPException(status_code=400, detail="Thiết bị này chưa đăng ký nhận Web Push. Hãy bật công tắc trước.")
+    return {"ok": res.get("sent", 0) > 0, **res}
 
 
 @app.post("/api/sync/now")

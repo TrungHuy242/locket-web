@@ -1,4 +1,5 @@
-// Device-local preferences. Nothing sensitive is ever put in localStorage.
+// Device-local preferences with automatic server sync for account-level settings
+// (cameraTheme, appIcon, watermark, ghostView, filmDateStamp).
 import { createStore } from './createStore.js';
 
 const KEY = 'locket.settings.v1';
@@ -6,6 +7,7 @@ const DEFAULTS = {
   mirrorFront: true,
   saveAfterSend: false,
   ghostRead: false,
+  ghostView: false,
   notifications: true,
   browserAlerts: false,
   recordAudio: false,
@@ -13,16 +15,57 @@ const DEFAULTS = {
   goldBadge: true,
   appIcon: 'classic',
   cameraTheme: 'classic',
+  watermark: true,
+  filmDateStamp: false,
 };
+
+const SYNCED_KEYS = new Set(['cameraTheme', 'appIcon', 'watermark', 'ghostView', 'filmDateStamp']);
 
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* storage unavailable */ }
 
 export const settingsStore = createStore({ ...DEFAULTS, ...saved });
 
-export function setSetting(key, value) {
+let syncHandler = null;
+let syncTimer = 0;
+let pendingPatch = {};
+
+export function registerPrefsSyncHandler(fn) {
+  syncHandler = fn;
+}
+
+function scheduleServerSync(key, value) {
+  if (!syncHandler || !SYNCED_KEYS.has(key)) return;
+  pendingPatch[key] = value;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const payload = pendingPatch;
+    pendingPatch = {};
+    syncTimer = 0;
+    try {
+      Promise.resolve(syncHandler(payload)).catch(() => {});
+    } catch { /* ignore */ }
+  }, 260);
+}
+
+export function setSetting(key, value, { sync = true } = {}) {
   settingsStore.set({ [key]: value });
   try { localStorage.setItem(KEY, JSON.stringify(settingsStore.get())); } catch { /* ignore */ }
+  if (sync) scheduleServerSync(key, value);
+}
+
+export function hydratePrefsFromServer(prefs) {
+  if (!prefs || typeof prefs !== 'object') return;
+  const patch = {};
+  if (typeof prefs.cameraTheme === 'string' && prefs.cameraTheme) patch.cameraTheme = prefs.cameraTheme;
+  if (typeof prefs.appIcon === 'string' && prefs.appIcon) patch.appIcon = prefs.appIcon;
+  if (typeof prefs.watermark === 'boolean') patch.watermark = prefs.watermark;
+  if (typeof prefs.ghostView === 'boolean') patch.ghostView = prefs.ghostView;
+  if (typeof prefs.filmDateStamp === 'boolean') patch.filmDateStamp = prefs.filmDateStamp;
+  if (Object.keys(patch).length) {
+    settingsStore.set(patch);
+    try { localStorage.setItem(KEY, JSON.stringify(settingsStore.get())); } catch { /* ignore */ }
+  }
 }
 
 export const getSettings = () => settingsStore.get();

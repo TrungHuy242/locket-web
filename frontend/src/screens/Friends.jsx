@@ -12,6 +12,7 @@ import { ui } from '../ui/overlays.jsx';
 import { Button, SkeletonList, Spinner, StateView } from '../ui/kit.jsx';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { MemoryViewer } from '../components/MemoryViewer.jsx';
+import { openQrScannerSheet } from './profile/QrScannerSheet.jsx';
 
 export const inviteLink = () => `https://locket.cam/${appStore.get().user?.username || ''}`;
 
@@ -198,10 +199,10 @@ export function FriendsPanel({ sheet = false, close }) {
         <>
           <div className="section-label"><Icon name="link" /> Mời bạn bè qua ứng dụng khác</div>
           <div className="apps">
+            <button type="button" className="app" onClick={openQrScannerSheet}><i><Icon name="qrScan" /></i>Quét QR</button>
             <button type="button" className="app" onClick={() => shareVia('share')}><i><Icon name="messenger" /></i>Chia sẻ</button>
             <button type="button" className="app" onClick={() => shareVia('sms')}><i><Icon name="sms" /></i>Tin nhắn</button>
             <button type="button" className="app" onClick={() => shareVia('copy')}><i><Icon name="copy" /></i>Sao chép</button>
-            <button type="button" className="app" onClick={() => shareVia('mail')}><i><Icon name="mail" /></i>Email</button>
           </div>
         </>
       ) : null}

@@ -3,6 +3,9 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { api, setUnauthorizedHandler } from './api.js';
 import { appStore, resetApp, useApp } from './store.js';
 import { Icon } from './lib/icons.jsx';
+import { syncDocumentAppIcon } from './lib/appIcons.js';
+import { hydrateGroupsFromServer, registerGroupsSyncHandler } from './lib/closeFriends.js';
+import { hydratePrefsFromServer, registerPrefsSyncHandler } from './lib/settings.js';
 import { loadSiteConfig, useSiteConfig } from './lib/siteConfig.js';
 import { Overlays, ui } from './ui/overlays.jsx';
 import { View, nav, useNav } from './ui/nav.jsx';
@@ -162,6 +165,14 @@ export function App() {
   const start = useCallback((session) => {
     resetApp({ clearCache: false });
     appStore.set({ user: session.user, isAdmin: !!session.isAdmin });
+    registerPrefsSyncHandler((patch) => api.savePrefs(patch));
+    registerGroupsSyncHandler((closeFriends) => api.savePrefs({ closeFriends }));
+    const hasGold = !!(session.user?.gold?.active || session.user?.badge === 'locket_gold' || session.isAdmin);
+    api.getPrefs().then((prefs) => {
+      hydratePrefsFromServer(prefs);
+      hydrateGroupsFromServer(prefs?.closeFriends);
+      syncDocumentAppIcon(prefs?.appIcon || 'classic', hasGold);
+    }).catch(() => {});
     setPhase('app');
     (window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(prefetchPages);
     const params = new URLSearchParams(window.location.search);
@@ -251,7 +262,7 @@ export function App() {
           </Suspense>
         </ErrorBoundary>
       ) : null}
-      <AppStatus banner={phase !== 'offline'} />
+      <AppStatus banner={phase !== 'offline'} showInstall={phase === 'app' && !portalOpen && !showMaintenance} />
       <Overlays />
     </div>
   );

@@ -334,5 +334,47 @@ class SessionStore:
             state_sync.mark_dirty(urgent=True)
         return removed
 
+    def get_provider_for_uid(self, uid: str) -> Optional[LiveProvider]:
+        """Resolve an authenticated Provider for `uid` (active in-memory first, then on-disk session)."""
+        target = (uid or "").strip()
+        if not target:
+            return None
+        with self._lock:
+            for _, (prov, _) in self._items.items():
+                p_uid, _ = provider_identity(prov)
+                if p_uid == target:
+                    return prov
+
+        root = config.SESSIONS_DIR
+        if not root.exists():
+            return None
+        best_folder: Optional[Path] = None
+        best_mtime = -1.0
+        for folder in root.iterdir():
+            if not folder.is_dir() or folder.name.startswith("."):
+                continue
+            meta = _read_session_meta(folder)
+            if not meta or str(meta.get("uid") or "").strip() != target:
+                continue
+            if not (meta.get("idToken") or meta.get("refreshToken")):
+                continue
+            try:
+                mtime = (folder / "session.json").stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            if mtime > best_mtime:
+                best_mtime = mtime
+                best_folder = folder
+        if best_folder is None:
+            return None
+        try:
+            prov = LiveProvider(best_folder)
+            if prov.is_authenticated():
+                return prov
+            prov.close()
+        except Exception as exc:
+            log.warning("Could not restore disk session for uid=%s: %s", target, exc)
+        return None
+
 
 store = SessionStore()

@@ -14,6 +14,7 @@ import {
   loadRecentMusic, loadRecentPlaces, loadZodiac, saveCustomPreset, saveLastWeather,
   saveRecentMusic, saveRecentPlace, saveZodiac, toggleFavMusic, togglePinnedPlace,
 } from '../../lib/captionStorage.js';
+import { useApp } from '../../store.js';
 import { ui } from '../../ui/overlays.jsx';
 
 let trendingCache = null;
@@ -664,8 +665,11 @@ export function LocationPanel({ current, iconColor, applyWithColors }) {
 /* ================================================================== BADGES & CUSTOM */
 const STREAK_DEFAULT = { colors: ['#FF512F', '#F09819'], textColor: '#FFFFFF' };
 const COUNT_DEFAULT = { colors: ['#FFC629', '#FF9F1C'], textColor: '#111111' };
+const BATTERY_DEFAULT = { colors: ['#22C55E', '#15803D'], textColor: '#FFFFFF' };
+const DISTANCE_DEFAULT = { colors: ['#38BDF8', '#2563EB'], textColor: '#FFFFFF' };
 
 export function BadgesPanel({ colorPayload, applyWithColors }) {
+  const friends = useApp((s) => s.friends);
   const [stats, setStats] = useState(statsCache);
   const [statsErr, setStatsErr] = useState(false);
   const [time12h, setTime12h] = useState(false);
@@ -674,6 +678,34 @@ export function BadgesPanel({ colorPayload, applyWithColors }) {
   const [customEmoji, setCustomEmoji] = useState('✨');
   const [customText, setCustomText] = useState('');
   const [customList, setCustomList] = useState(() => loadCustomPresets());
+  const [battery, setBattery] = useState({ level: 85, charging: false, live: false });
+  const [distRows, setDistRows] = useState([]);
+  const [distBusy, setDistBusy] = useState(false);
+  const [manualPeer, setManualPeer] = useState('');
+  const [manualKm, setManualKm] = useState('2.5');
+
+  useEffect(() => {
+    let alive = true;
+    let batObj = null;
+    const syncBat = () => {
+      if (!alive || !batObj) return;
+      setBattery({ level: Math.round((batObj.level ?? 0.85) * 100), charging: !!batObj.charging, live: true });
+    };
+    if (typeof navigator !== 'undefined' && typeof navigator.getBattery === 'function') {
+      navigator.getBattery().then((b) => {
+        if (!alive) return;
+        batObj = b;
+        syncBat();
+        b.addEventListener?.('levelchange', syncBat);
+        b.addEventListener?.('chargingchange', syncBat);
+      }).catch(() => {});
+    }
+    return () => {
+      alive = false;
+      batObj?.removeEventListener?.('levelchange', syncBat);
+      batObj?.removeEventListener?.('chargingchange', syncBat);
+    };
+  }, []);
 
   useEffect(() => {
     if (statsCache) return undefined;
@@ -734,6 +766,58 @@ export function BadgesPanel({ colorPayload, applyWithColors }) {
       colors,
       textColor,
       overlayMeta: { colors, textColor, count: countNum },
+    }, { skipColorOverride: !colorPayload });
+  };
+
+  const pickBattery = () => {
+    const lowColors = battery.level <= 20 ? { colors: ['#EF4444', '#B91C1C'], textColor: '#FFFFFF' } : BATTERY_DEFAULT;
+    const { colors, textColor } = colorPayload || lowColors;
+    const sym = battery.charging ? 'bolt.fill' : 'battery.100';
+    applyWithColors({
+      key: 'battery',
+      type: 'battery',
+      text: battery.charging ? `Đang sạc ${battery.level}%` : `Pin ${battery.level}%`,
+      icon: { kind: 'symbol', value: sym, color: textColor },
+      colors,
+      textColor,
+      overlayMeta: { colors, textColor, battery: { level: battery.level, charging: battery.charging } },
+    }, { skipColorOverride: !colorPayload });
+  };
+
+  const fetchDistances = () => {
+    if (!navigator.geolocation) { ui.warning('Trình duyệt không hỗ trợ định vị GPS'); return; }
+    setDistBusy(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const res = await api.friendDistances({ lat: pos.coords.latitude, lon: pos.coords.longitude, share: true });
+          const rows = res?.distances || [];
+          setDistRows(rows);
+          if (!rows.length) ui.info('Đã lưu vị trí của bạn! Khi bạn bè cũng bật đo khoảng cách, km sẽ tự động hiện tại đây.');
+        } catch (err) {
+          ui.error(err.message || 'Không tính được khoảng cách');
+        } finally {
+          setDistBusy(false);
+        }
+      },
+      () => { setDistBusy(false); ui.warning('Cần cấp quyền vị trí để đo khoảng cách tới bạn bè'); },
+      { timeout: 9000, enableHighAccuracy: false },
+    );
+  };
+
+  const pickDistance = (peerName, kmVal) => {
+    const num = Math.max(0, Number(kmVal) || 0);
+    const { colors, textColor } = colorPayload || DISTANCE_DEFAULT;
+    const kmStr = num < 1 ? `${Math.max(10, Math.round(num * 1000))} m` : `${num < 10 ? +num.toFixed(1) : Math.round(num)} km`;
+    const label = peerName ? `Cách ${peerName} ${kmStr}` : `Cách nhau ${kmStr}`;
+    applyWithColors({
+      key: 'distance',
+      type: 'distance',
+      text: label,
+      icon: { kind: 'symbol', value: 'location.fill', color: textColor },
+      colors,
+      textColor,
+      overlayMeta: { colors, textColor, distance: { km: num, peerName } },
     }, { skipColorOverride: !colorPayload });
   };
 
@@ -801,9 +885,45 @@ export function BadgesPanel({ colorPayload, applyWithColors }) {
           <span className="bd-ic beat" style={{ background: grad((colorPayload || COUNT_DEFAULT).colors), color: (colorPayload || COUNT_DEFAULT).textColor }}><SymbolIcon name="heart.fill" /></span>
           <b>{statLabel(countNum, (v) => `${v}`)}</b><small>Lockets</small>
         </button>
+        <button type="button" className="bd-tile" onClick={pickBattery}>
+          <span className="bd-ic" style={{ background: grad((colorPayload || (battery.level <= 20 ? { colors: ['#EF4444', '#B91C1C'], textColor: '#FFFFFF' } : BATTERY_DEFAULT)).colors), color: '#fff' }}>
+            <SymbolIcon name={battery.charging ? 'bolt.fill' : 'battery.100'} />
+          </span>
+          <b>{battery.level}%</b><small>{battery.charging ? 'Đang sạc' : (battery.live ? 'Pin thực' : 'Pin máy')}</small>
+        </button>
       </div>
+      {!battery.live ? (
+        <div className="bat-manual-row">
+          <small>Mức pin thủ công (iOS Safari ẩn API pin): <b>{battery.level}%</b></small>
+          <input type="range" min="1" max="100" value={battery.level} onChange={(e) => setBattery((b) => ({ ...b, level: Number(e.target.value) }))} />
+        </div>
+      ) : null}
       <Segmented label="Kiểu giờ" value={time12h ? '12' : '24'} onChange={(v) => setTime12h(v === '12')}
         options={[['24', '24 giờ'], ['12', '12 giờ (AM/PM)']]} />
+
+      <h4 className="cap-h">Khoảng cách tới bạn bè</h4>
+      <div className="cu-card dist-card">
+        <button type="button" className="btn btn-gold btn-sm" style={{ width: '100%' }} disabled={distBusy} onClick={fetchDistances}>
+          <SymbolIcon name="location.fill" /> {distBusy ? 'Đang đo GPS…' : 'Đo khoảng cách GPS tới bạn bè'}
+        </button>
+        {distRows.length ? (
+          <div className="cap-scroll" style={{ marginTop: 8 }}>
+            {distRows.map((r) => (
+              <button key={r.user.uid} type="button" className="cap-pill-btn on" onClick={() => pickDistance(r.user.firstName || r.user.name, r.km)}>
+                {r.user.firstName || r.user.name} · {r.km} km
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className="cu-inputs" style={{ marginTop: 8 }}>
+          <select className="look-select" style={{ flex: 1, padding: '8px 10px' }} value={manualPeer} onChange={(e) => setManualPeer(e.target.value)}>
+            <option value="">Chọn bạn bè…</option>
+            {friends.map((f) => <option key={f.uid} value={f.firstName || f.name}>{f.name}</option>)}
+          </select>
+          <input type="number" min="0" max="20000" step="0.1" className="cu-txt" style={{ width: 88, flex: 'none' }} value={manualKm} onChange={(e) => setManualKm(e.target.value)} placeholder="km" />
+          <button type="button" className="btn btn-dark btn-sm" onClick={() => pickDistance(manualPeer || friends[0]?.firstName || '', manualKm)}>Gắn</button>
+        </div>
+      </div>
 
       <h4 className="cap-h">Cung hoàng đạo</h4>
       <div className="zd-grid">

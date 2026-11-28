@@ -38,7 +38,7 @@ class Provider:
     def change_password(self, new_password: str) -> dict: raise NotImplementedError
     def send_password_reset(self, email: Optional[str] = None) -> dict: raise NotImplementedError
     def server_filters(self) -> list: return []
-    def rollcall(self) -> list: return []
+    def rollcall(self, force: bool = False) -> list: return []
 
     # moments
     def feed(self, before: Optional[str] = None, limit: int = 30, refresh: bool = False) -> dict: raise NotImplementedError

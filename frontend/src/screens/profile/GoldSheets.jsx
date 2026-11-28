@@ -508,6 +508,37 @@ function ThemeViewfinderContent({ theme, photos, editionDate }) {
     );
   }
 
+  if (theme.frameStyle === 'film35') {
+    return (
+      <div className="ctp-print film35-print">
+        <div className="ctp-film-rail left" aria-hidden="true">
+          <i /><i /><i /><i /><i /><i />
+        </div>
+        <div className="ctp-film-frame">
+          <img src={p0} alt="" />
+          <span className="ctp-film-stamp">&apos;{String(new Date().getFullYear()).slice(-2)} {editionDate.slice(3, 5)} {editionDate.slice(0, 2)}</span>
+        </div>
+        <div className="ctp-film-rail right" aria-hidden="true">
+          <i /><i /><i /><i /><i /><i />
+        </div>
+      </div>
+    );
+  }
+
+  if (theme.frameStyle === 'polaroid') {
+    return (
+      <div className="ctp-print polaroid-print">
+        <div className="ctp-polaroid-photo">
+          <img src={p0} alt="" />
+        </div>
+        <div className="ctp-polaroid-foot">
+          <i>{editionDate}</i>
+          <small>LOCKET</small>
+        </div>
+      </div>
+    );
+  }
+
   // Classic / Sand / Olive / Sage (1723, 1800, 1817): Full-bleed rounded 1:1 user photo inside phone card
   return <img className="ctp-full-photo" src={p0} alt="" />;
 }
@@ -525,11 +556,11 @@ export function CameraThemeSheet({ onClose, setSheetStyle }) {
   const userPhotos = useMemo(() => {
     const urls = [];
     for (const m of moments || []) {
-      const src = m?.thumbnailUrl || m?.imageUrl;
-      if (src) urls.push(thumb(src, 320));
+      const src = m?.image || m?.thumbnailUrl || m?.imageUrl;
+      if (src) urls.push(thumb(src, 360));
       if (urls.length >= 4) break;
     }
-    if (!urls.length && user?.avatar) urls.push(thumb(user.avatar, 320));
+    if (!urls.length && user?.avatar) urls.push(thumb(user.avatar, 360));
     return urls;
   }, [moments, user?.avatar]);
 

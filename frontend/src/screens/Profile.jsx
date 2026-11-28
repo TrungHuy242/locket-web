@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
 import { ago, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
+import { openIosInstallGuide } from '../components/AppStatus.jsx';
 import { applyUpdate, checkForUpdate, isIOS, isIOSSafari, promptInstall, pwaStore } from '../lib/pwa.js';
 import { setSetting, useSettings } from '../lib/settings.js';
 import { useSiteConfig } from '../lib/siteConfig.js';
@@ -30,6 +31,7 @@ import {
   openProfileQrSheet,
   openWidgetGuideSheet,
 } from './profile/ProfileModals.jsx';
+import { openScheduledSheet, openWallpaperSheet } from './profile/ExclusiveSheets.jsx';
 
 export async function editName() {
   const user = appStore.get().user;
@@ -380,10 +382,12 @@ function PrivacyDataSheet() {
             <span className="val">{fmtMB(st.cacheBytes)}</span>
           </div>
         ) : null}
-        {!installed && installEvent ? (
-          <button type="button" className="cell" onClick={() => promptInstall()}>
+        {!installed && (installEvent || isIOS) ? (
+          <button type="button" className="cell" onClick={() => (installEvent ? promptInstall() : openIosInstallGuide())}>
             <span className="ic"><Icon name="download" /></span>
-            <span className="grow">Cài đặt ứng dụng Locket</span>
+            <span className="grow">
+              {isIOS ? 'Thêm Locket vào Màn hình chính (iPhone)' : 'Cài đặt ứng dụng Locket'}
+            </span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         ) : null}
@@ -478,6 +482,16 @@ export function Settings({ view, onSignOut }) {
           <button type="button" className="cell" onClick={() => openWidgetGuideSheet(user)}>
             <span className="ic"><Icon name="widgetPlus" /></span>
             <span className="grow">Cách thêm tiện ích</span>
+            <span className="chev"><Icon name="chevRight" /></span>
+          </button>
+          <button type="button" className="cell" onClick={openWallpaperSheet}>
+            <span className="ic"><Icon name="wallpaper" /></span>
+            <span className="grow">Hình nền Màn hình khóa<span className="sub">Ảnh 9:19.5 động + chuỗi cho iOS Shortcuts</span></span>
+            <span className="chev"><Icon name="chevRight" /></span>
+          </button>
+          <button type="button" className="cell" onClick={openScheduledSheet}>
+            <span className="ic"><Icon name="clockSchedule" /></span>
+            <span className="grow">Locket hẹn giờ<span className="sub">Xem &amp; quản lý khoảnh khắc chờ đăng tự động</span></span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         </div>
@@ -578,6 +592,13 @@ export function Settings({ view, onSignOut }) {
               onClick={() => setSetting('ghostRead', readReceiptsOn)}
             />
           </div>
+          <Toggle
+            k="ghostView"
+            title="Chế độ xem ẩn danh (Ghost View)"
+            sub="Xem ảnh bạn bè không gửi trạng thái Đã xem lên Locket"
+            icon="ghost"
+            onChange={change}
+          />
           <button type="button" className="cell" onClick={() => ui.sheet(() => <PrivacyDataSheet />, { full: true, className: 'sheet-dark-elevated' })}>
             <span className="ic"><Icon name="handRaisedFill" /></span>
             <span className="grow">Quyền riêng tư và dữ liệu</span>
@@ -627,6 +648,8 @@ export function Settings({ view, onSignOut }) {
           <Toggle k="mirrorFront" title="Lật ảnh camera trước" sub="Lưu ảnh selfie đúng chiều gương" icon="camera" onChange={change} />
           <Toggle k="recordAudio" title="Ghi âm khi quay video" sub="Thu âm thanh khi nhấn giữ quay" icon="mic" onChange={change} />
           <Toggle k="saveAfterSend" title="Tự lưu về máy sau khi gửi" icon="download" onChange={change} />
+          <Toggle k="filmDateStamp" title="Dấu ngày kiểu máy ảnh cổ" sub="In dấu ngày màu cam neon (’26 11 29) khi chụp ảnh" icon="film" onChange={change} />
+          <Toggle k="watermark" title="Hiện watermark Locket" sub="Chữ ký nhỏ trên khung chủ đề & Video Recap (đồng bộ theo tài khoản)" icon="sparkles" onChange={change} />
         </div>
 
         {/* 7. Đăng xuất */}

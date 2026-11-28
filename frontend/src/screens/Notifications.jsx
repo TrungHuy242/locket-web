@@ -2,7 +2,7 @@
 // the list from the real events behind those pushes: reactions on my moments, replies to my moments,
 // messages, reactions to my messages, friend requests and new friends. Tapping one opens the moment,
 // conversation or profile it is about.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
@@ -91,6 +91,96 @@ function Row({ n, onOpen, onRequest }) {
         </span>
       ) : null}
       {n.unread ? <i className="nt-dot" aria-label="Chưa đọc" /> : null}
+    </div>
+  );
+}
+
+function RollcallComposerSheet({ onPosted, onClose }) {
+  const [caption, setCaption] = useState('');
+  const [file, setFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [recentMine, setRecentMine] = useState([]);
+  const [pickedMomentId, setPickedMomentId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+
+  useEffect(() => {
+    api.memories({ author: 'me', kind: 'photo', limit: 8 })
+      .then((d) => setRecentMine(d?.moments || []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+
+  const onFile = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(f);
+    setPickedMomentId('');
+    setPreviewUrl(URL.createObjectURL(f));
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if ((!file && !pickedMomentId) || busy) return;
+    setBusy(true);
+    try {
+      await api.postRollcall({ image: file, momentId: pickedMomentId, caption: caption.trim() });
+      ui.success('Đã đăng bài Rollcall tuần của bạn!');
+      onPosted?.();
+      onClose?.();
+    } catch (err) {
+      ui.error(err.message || 'Không đăng được Rollcall tuần');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="gold-sheet">
+      <div className="gold-sheet-head">
+        <h2>Đăng Rollcall tuần</h2>
+        <p>Chia sẻ khoảnh khắc nổi bật nhất tuần này của bạn lên bảng Rollcall cùng bạn bè</p>
+      </div>
+      <form onSubmit={submit} className="fb-form">
+        <button type="button" className="btn btn-dark" onClick={() => fileRef.current?.click()}>
+          <Icon name="camera" /> {file ? `Đã chọn: ${file.name}` : 'Chụp hoặc chọn ảnh mới từ máy'}
+        </button>
+        <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} />
+        {previewUrl ? (
+          <div className="rc-compose-preview">
+            <img src={previewUrl} alt="" />
+          </div>
+        ) : null}
+
+        {recentMine.length ? (
+          <div>
+            <small style={{ color: 'var(--muted)', display: 'block', marginBottom: 6 }}>Hoặc chọn nhanh khoảnh khắc gần đây của bạn:</small>
+            <div className="rc-pick-grid">
+              {recentMine.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={`rc-pick-tile ${pickedMomentId === m.id ? 'on' : ''}`}
+                  onClick={() => { setPickedMomentId(m.id); setFile(null); if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(''); } }}
+                >
+                  <img src={thumb(m.image, 128)} alt="" />
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <label className="fb-field">
+          <span>Chú thích tuần này (tùy chọn)</span>
+          <input type="text" maxLength={160} placeholder="Ví dụ: Tuần vừa rồi siêu vui!" value={caption} onChange={(e) => setCaption(e.target.value)} />
+        </label>
+        <button type="submit" className="btn btn-gold-cta" disabled={busy || (!file && !pickedMomentId)}>
+          {busy ? 'Đang đăng Rollcall…' : 'Đăng Rollcall tuần'}
+        </button>
+      </form>
     </div>
   );
 }
@@ -201,28 +291,46 @@ export function Notifications({ view }) {
           </div>
         ) : null}
 
-        {(filter === 'all' || filter === 'rollcall') && (rollcall.posts.length > 0 || filter === 'rollcall') ? (
+        {(filter === 'all' || filter === 'rollcall') ? (
           <section className="nt-section rollcall-section">
-            <h3>Rollcall tuần của bạn bè</h3>
+            <div className="rc-head-row">
+              <h3>Rollcall tuần của bạn bè</h3>
+              <button
+                type="button"
+                className="btn btn-gold btn-sm"
+                onClick={() => {
+                  const ctl = ui.sheet(
+                    () => <RollcallComposerSheet onPosted={() => refresh(true)} onClose={() => ctl.close()} />,
+                    { className: 'sheet-dark-elevated' },
+                  );
+                }}
+              >
+                <Icon name="plus" /> Đăng Rollcall
+              </button>
+            </div>
             {rollcall.posts.length ? (
               <div className="rollcall-strip">
                 {rollcall.posts.map((post) => {
-                  const firstItem = post.items?.[0];
+                  const rawImgs = [];
+                  if (post.image) rawImgs.push({ id: `${post.id}-0`, src: post.image });
+                  if (Array.isArray(post.items)) {
+                    post.items.slice(0, 4).forEach((it, idx) => {
+                      const u = it?.thumbnailUrl || it?.mainUrl || it?.image;
+                      if (u && !rawImgs.some((x) => x.src === u)) rawImgs.push({ id: it?.id || `${post.id}-i${idx}`, src: u });
+                    });
+                  }
                   return (
                     <div key={post.id} className="rollcall-card">
                       <div className="rc-collage">
-                        {(post.items || []).slice(0, 4).map((it) => (
-                          <img key={it.id} src={thumb(it.thumbnailUrl || it.mainUrl, 240)} alt="" loading="lazy" />
+                        {rawImgs.slice(0, 4).map((it) => (
+                          <img key={it.id} src={thumb(it.src, 360)} alt={post.caption || ''} loading="lazy" />
                         ))}
-                        {!post.items?.length && firstItem?.mainUrl ? (
-                          <img src={thumb(firstItem.mainUrl, 240)} alt="" loading="lazy" />
-                        ) : null}
                       </div>
                       <div className="rc-meta">
                         <Avatar user={post.user} size={28} />
                         <div className="rc-who">
                           <b className="name-with-badge">{post.user?.firstName || post.user?.name || 'Bạn bè'}<GoldBadgeMark user={post.user} size={13} /></b>
-                          <small>{post.createdAt ? ago(post.createdAt) : `${post.items?.length || 0} ảnh`}</small>
+                          <small>{post.caption || (post.createdAt ? ago(post.createdAt) : `${rawImgs.length} ảnh`)}</small>
                         </div>
                       </div>
                     </div>

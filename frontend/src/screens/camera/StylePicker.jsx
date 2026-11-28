@@ -34,7 +34,7 @@ export function StylePicker({ onPick, current }) {
   const [tab, setTab] = useState(() => {
     if (smartEnabled && ['music', 'location', 'weather'].includes(current?.type)) return current.type;
     if (current?.type === 'review') return 'review';
-    if (['streak', 'star_sign', 'locket_count', 'custom'].includes(current?.type)) return 'badges';
+    if (['streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(current?.type)) return 'badges';
     return 'presets';
   });
   const [query, setQuery] = useState('');

@@ -7,6 +7,11 @@ export const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.pl
 // on iOS only Safari (and, since iOS 16.4, other browsers' share sheet) can add to the home screen
 export const isIOSSafari = isIOS && /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent);
 
+export const pushSupported = typeof window !== 'undefined'
+  && 'serviceWorker' in navigator
+  && 'PushManager' in window
+  && 'Notification' in window;
+
 export const pwaStore = createStore({
   installed: standalone(),
   installEvent: null,        // deferred beforeinstallprompt (Chrome, Edge, Android)
@@ -43,9 +48,10 @@ export function registerServiceWorker() {
     watch(reg.installing);
     reg.addEventListener('updatefound', () => watch(reg.installing));
     askVersion(reg.active);
-    // look for a new version when the app comes back to the foreground, and every 30 minutes
+    // look for a new version when the app comes back to the foreground, reconnects, and every 15 minutes
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
-    setInterval(() => reg.update().catch(() => {}), 30 * 60 * 1000);
+    window.addEventListener('online', () => reg.update().catch(() => {}));
+    setInterval(() => reg.update().catch(() => {}), 15 * 60 * 1000);
   }).catch(() => { /* not fatal: the site works without offline support */ });
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -79,6 +85,72 @@ export async function promptInstall() {
   const { outcome } = await event.userChoice;
   pwaStore.set({ installEvent: null });
   return outcome;
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function getSwReg() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (registration) return registration;
+  try {
+    registration = await navigator.serviceWorker.ready;
+    return registration;
+  } catch {
+    return null;
+  }
+}
+
+export async function getActivePushSubscription() {
+  if (!pushSupported) return null;
+  const reg = await getSwReg();
+  if (!reg?.pushManager) return null;
+  try {
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeWebPush(apiClient) {
+  if (!pushSupported) throw new Error('Trình duyệt này chưa hỗ trợ Web Push. Trên iPhone, hãy cài app ra Màn hình chính (iOS 16.4+) trước.');
+  if (Notification.permission === 'denied') throw new Error('Bạn đã chặn quyền thông báo trong cài đặt trình duyệt.');
+  if (Notification.permission !== 'granted') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Chưa được cấp quyền thông báo.');
+  }
+  const reg = await getSwReg();
+  if (!reg?.pushManager) throw new Error('Service Worker chưa sẵn sàng (chỉ hoạt động trên bản dựng HTTPS/PWA).');
+  const cfg = await apiClient.pushVapidKey();
+  if (!cfg?.enabled || !cfg?.publicKey) throw new Error('Máy chủ chưa bật khóa VAPID cho Web Push.');
+
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(cfg.publicKey),
+    });
+  }
+  const json = sub.toJSON ? sub.toJSON() : JSON.parse(JSON.stringify(sub));
+  await apiClient.pushSubscribe(json);
+  return sub;
+}
+
+export async function unsubscribeWebPush(apiClient) {
+  const sub = await getActivePushSubscription();
+  const endpoint = sub?.endpoint || '';
+  if (sub) {
+    try { await sub.unsubscribe(); } catch { /* ignore */ }
+  }
+  if (apiClient) {
+    try { await apiClient.pushUnsubscribe(endpoint); } catch { /* ignore */ }
+  }
 }
 
 // network state: browser events plus what API calls actually see

@@ -116,6 +116,13 @@ export const ICONS = {
   instagram: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1.1" fill="currentColor" stroke="none"/>', 18),
   twitter: svg('<path d="M17.8 3.5h2.9l-6.4 7.3 7.5 9.7h-5.9l-4.6-6-5.2 6H3.2l6.8-7.8-7.2-9.2h6l4.2 5.5 4.8-5.5zm-1 15.3h1.6L7.9 5.1H6.2l10.6 13.7z" fill="currentColor" stroke="none"/>', 18),
   xLogo: svg('<path d="M17.8 3.5h2.9l-6.4 7.3 7.5 9.7h-5.9l-4.6-6-5.2 6H3.2l6.8-7.8-7.2-9.2h6l4.2 5.5 4.8-5.5zm-1 15.3h1.6L7.9 5.1H6.2l10.6 13.7z" fill="currentColor" stroke="none"/>', 18),
+  dualCam: svg('<rect x="3" y="4" width="18" height="16" rx="4"/><rect x="6" y="7" width="6" height="7" rx="1.6" fill="currentColor" stroke="none"/>', 19),
+  brush: svg('<path d="M18.5 3.5a2.1 2.1 0 0 1 2 3.2L11 16.2l-4 .8.8-4L17.3 3.5a2.1 2.1 0 0 1 1.2 0z"/><path d="M5 19c1.5 0 2.5-.8 2.5-2.2 0-1.1-.8-1.8-1.7-1.8-1.1 0-2 .9-2 2.2 0 1 .4 1.8 1.2 1.8z"/>', 19),
+  qrScan: svg('<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M5 12h14"/>', 20),
+  ghost: svg('<path d="M12 3a7 7 0 0 0-7 7v9.5l2.5-2 2.2 2 2.3-2 2.3 2 2.2-2 2.5 2V10a7 7 0 0 0-7-7z"/><circle cx="9.5" cy="10.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.5" cy="10.5" r="1.2" fill="currentColor" stroke="none"/>', 19),
+  wallpaper: svg('<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10 5.2h4M6 16l3.5-3.5 2.5 2.5 2-2L18 16"/>', 19),
+  clockSchedule: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3.2 2"/>', 19),
+  flame: svg('<path d="M12 2c1 3.5 5.5 5.5 5.5 11a5.5 5.5 0 0 1-11 0c0-2 1-3.5 2-4.5.3 1.5 1 2.5 2 3-.5-3.5 0-7.5 1.5-9.5z" fill="currentColor" stroke="none"/>', 18),
 };
 
 // SF Symbols that Locket captions reference by name. Unknown names render no icon rather than a guess.
@@ -142,6 +149,9 @@ SYMBOLS['cloud.snow.fill'] = sym('<path d="M7.500 15.500a3.800 3.800 0 0 1-.400-
 SYMBOLS['moon.stars.fill'] = sym('<path d="M17 15.500A7.500 7.500 0 0 1 7.500 5.500a7.500 7.500 0 1 0 9.500 10z"/><path d="m18.500 2.500.700 1.700 1.700.700-1.700.700-.700 1.700-.700-1.700-1.700-.700 1.700-.700zM21 9l.500 1.100 1.100.500-1.100.500L21 12.200l-.500-1.100-1.100-.500 1.100-.500z"/>');
 SYMBOLS['sun.min.fill'] = SYMBOLS['sun.max.fill'];
 SYMBOLS['mappin.and.ellipse'] = SYMBOLS.mappin;
+SYMBOLS['battery.100'] = sym('<rect x="2" y="7" width="17" height="10" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4.5" y="9.5" width="12" height="5" rx="1"/><rect x="20" y="10" width="2.2" height="4" rx=".8"/>');
+SYMBOLS['bolt.fill'] = sym('<path d="M13.5 2 5 13.5h6L10 22l9-12h-6z"/>');
+SYMBOLS['location.north.line.fill'] = SYMBOLS['location.fill'];
 
 export function Icon({ name }) {
   const markup = ICONS[name];

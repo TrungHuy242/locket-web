@@ -383,12 +383,12 @@ export function Home({ under }) {
       const t = setInterval(() => { if (!document.hidden) loadActivity(current.id); }, ACTIVITY_POLL_MS);
       return () => clearInterval(t);
     }
-    if (!viewed.current.has(current.id)) {
+    if (!settings.ghostView && !viewed.current.has(current.id)) {
       viewed.current.add(current.id);
       api.markViewed(current.id).catch(() => {});
     }
     return undefined;
-  }, [current, covered, loadActivity]);
+  }, [current, covered, loadActivity, settings.ghostView]);
 
   /* ------------------------------------------------ caption music */
   const stopMusic = useCallback(() => {
@@ -611,6 +611,11 @@ export function Home({ under }) {
         <div className="topbar-center">
           <button type="button" className="pill pill-friends" onClick={openFriends}><Icon name="people" />{friends.length ? `${friends.length} người bạn` : 'Thêm bạn bè'}</button>
           <button type="button" className="pill pill-filter" onClick={(e) => openFilter(e.currentTarget)}>{filterLabel}<Icon name="chevDown" /></button>
+          {settings.ghostView && view === 'feed' ? (
+            <span className="ghost-view-pill" title="Chế độ Ghost View đang bật — xem ảnh bạn bè không gửi thông báo đã xem">
+              <Icon name="ghost" /> Ẩn danh
+            </span>
+          ) : null}
         </div>
         <button type="button" data-act="profile" className="topbar-avatar-btn pressable" aria-label="Hồ sơ" onClick={() => nav.openRoot('profile')}>
           <Avatar user={user} goldBadge={showGoldBadge} />

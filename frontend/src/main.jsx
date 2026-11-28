@@ -30,5 +30,10 @@ trackViewport();
 window.addEventListener('resize', trackViewport);
 window.visualViewport?.addEventListener('resize', trackViewport);
 
+// Prevent accidental iOS Safari pinch-to-zoom on chrome while keeping app controls responsive
+document.addEventListener('gesturestart', (e) => {
+  if (!e.target?.closest?.('canvas')) e.preventDefault();
+}, { passive: false });
+
 createRoot(document.getElementById('root')).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>);
 registerServiceWorker();

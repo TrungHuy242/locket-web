@@ -77,7 +77,7 @@ DEFAULT_ACCESS: dict = {
     "invites": [],
 }
 
-TOTAL_KEYS = ("logins", "moments", "photos", "videos", "photobooth", "messages", "weather", "music", "places", "exports")
+TOTAL_KEYS = ("logins", "moments", "photos", "videos", "photobooth", "messages", "weather", "music", "places", "exports", "ai_look")
 
 
 def _today_key(ts: Optional[float] = None) -> str:
@@ -285,6 +285,7 @@ def _empty_day() -> dict:
         "music": 0,
         "places": 0,
         "exports": 0,
+        "ai_look": 0,
     }
 
 
@@ -598,7 +599,7 @@ class AdminStore:
                 totals["messages"] = int(totals.get("messages") or 0) + 1
                 if rec is not None:
                     rec["messages"] = int(rec.get("messages") or 0) + 1
-            elif kind in ("weather", "music", "places", "export"):
+            elif kind in ("weather", "music", "places", "export", "ai_look"):
                 key = "exports" if kind == "export" else kind
                 day[key] = int(day.get(key) or 0) + 1
                 totals[key] = int(totals.get(key) or 0) + 1
@@ -1224,7 +1225,7 @@ class AdminStore:
                 mau_set.update(uids)
                 if dkey in days7:
                     wau_set.update(uids)
-                tools_cnt = int(b.get("weather") or 0) + int(b.get("music") or 0) + int(b.get("places") or 0) + int(b.get("exports") or 0)
+                tools_cnt = int(b.get("weather") or 0) + int(b.get("music") or 0) + int(b.get("places") or 0) + int(b.get("exports") or 0) + int(b.get("ai_look") or 0)
                 series30.append({
                     "date": dkey,
                     "label": dkey[8:10] + "/" + dkey[5:7],
@@ -1345,6 +1346,7 @@ class AdminStore:
                 "music": int(totals.get("music") or 0),
                 "places": int(totals.get("places") or 0),
                 "exports": int(totals.get("exports") or 0),
+                "ai_look": int(totals.get("ai_look") or 0),
             },
             "today": {
                 "date": today,
@@ -1352,7 +1354,7 @@ class AdminStore:
                 "logins": int(today_b.get("logins") or 0),
                 "moments": int(today_b.get("moments") or 0),
                 "messages": int(today_b.get("messages") or 0),
-                "tools": int(today_b.get("weather") or 0) + int(today_b.get("music") or 0) + int(today_b.get("places") or 0) + int(today_b.get("exports") or 0),
+                "tools": int(today_b.get("weather") or 0) + int(today_b.get("music") or 0) + int(today_b.get("places") or 0) + int(today_b.get("exports") or 0) + int(today_b.get("ai_look") or 0),
             },
             "yesterday": {
                 "date": yest_key,
@@ -1360,7 +1362,7 @@ class AdminStore:
                 "logins": int(yest_b.get("logins") or 0),
                 "moments": int(yest_b.get("moments") or 0),
                 "messages": int(yest_b.get("messages") or 0),
-                "tools": int(yest_b.get("weather") or 0) + int(yest_b.get("music") or 0) + int(yest_b.get("places") or 0) + int(yest_b.get("exports") or 0),
+                "tools": int(yest_b.get("weather") or 0) + int(yest_b.get("music") or 0) + int(yest_b.get("places") or 0) + int(yest_b.get("exports") or 0) + int(yest_b.get("ai_look") or 0),
             },
             "topUsers": top_users,
             "siteState": site_state,
@@ -1634,7 +1636,7 @@ class AdminStore:
         buf = io.StringIO()
         buf.write("\ufeff")
         writer = csv.writer(buf)
-        writer.writerow(["Ngày", "DAU", "Đăng nhập", "Khoảnh khắc", "Ảnh", "Video", "Photobooth", "Tin nhắn", "Thời tiết", "Nhạc", "Vị trí", "Xuất ZIP"])
+        writer.writerow(["Ngày", "DAU", "Đăng nhập", "Khoảnh khắc", "Ảnh", "Video", "Photobooth", "Tin nhắn", "Thời tiết", "Nhạc", "Vị trí", "Xuất ZIP", "AI Looks"])
         for dkey in sorted(daily.keys(), reverse=True):
             b = daily[dkey] if isinstance(daily[dkey], dict) else {}
             writer.writerow([
@@ -1650,6 +1652,7 @@ class AdminStore:
                 int(b.get("music") or 0),
                 int(b.get("places") or 0),
                 int(b.get("exports") or 0),
+                int(b.get("ai_look") or 0),
             ])
         return buf.getvalue()
 

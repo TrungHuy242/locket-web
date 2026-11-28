@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote, urlparse
 
 import requests
 
-from .. import config
+from .. import config, user_prefs
 from ..video import normalize_for_locket
 from .base import AuthExpired, ProviderError
 from .live_common import (
@@ -643,8 +643,19 @@ class MomentsMixin:
                 prev = d
             return cur, longest
 
+        restored_days = user_prefs.get_restored_days(self.uid)
+        for iso_day in restored_days:
+            try:
+                y_s, m_s, d_s = iso_day.split("-")
+                ord_val = now_local.date().replace(year=int(y_s), month=int(m_s), day=int(d_s)).toordinal()
+                my_days.add(ord_val)
+                all_days.add(ord_val)
+            except Exception:
+                pass
+
         my_streak, my_longest = _streaks(my_days)
         all_streak, all_longest = _streaks(all_days)
+        can_restore = (today_ordinal - 1) not in my_days
 
         # Last 12 calendar months chronologically
         monthly = []
@@ -693,6 +704,8 @@ class MomentsMixin:
             "myLongestStreak": my_longest,
             "currentStreak": all_streak,
             "longestStreak": all_longest,
+            "restoredDays": restored_days,
+            "canRestoreStreak": can_restore,
             "monthly": monthly,
             "topFriends": top_friends,
             "onThisDayKind": otd_kind,

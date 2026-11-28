@@ -66,3 +66,42 @@ self.addEventListener('fetch', (event) => {
     })());
   }
 });
+
+/* Real Web Push Notifications (RFC 8291 + VAPID) */
+self.addEventListener('push', (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : '' };
+  }
+  const title = data.title || 'Locket';
+  const options = {
+    body: data.body || 'Bạn có khoảnh khắc mới trên Locket!',
+    icon: data.icon || '/icons/icon-192.png',
+    badge: '/icons/favicon-32.png',
+    tag: data.tag || 'locket',
+    renotify: true,
+    vibrate: [100, 40, 100],
+    data: { url: data.url || '/' },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of allClients) {
+      if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+        await client.focus();
+        if (targetUrl !== '/' && 'navigate' in client) {
+          try { await client.navigate(targetUrl); } catch { /* ignore */ }
+        }
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(targetUrl);
+  })());
+});

@@ -17,6 +17,8 @@ import { appStore, loadFriends, readFeedCache, useApp } from '../../store.js';
 import { ui } from '../../ui/overlays.jsx';
 import { copyInvite, inviteLink, shareInvite } from '../Friends.jsx';
 import { GoldHeart3D } from './GoldSheets.jsx';
+import { getActivePushSubscription, pushSupported, subscribeWebPush, unsubscribeWebPush } from '../../lib/pwa.js';
+import { openQrScannerSheet } from './QrScannerSheet.jsx';
 
 export function ProfileQrSheet({ user, hasGold }) {
   const link = inviteLink();
@@ -97,6 +99,9 @@ export function ProfileQrSheet({ user, hasGold }) {
           <Icon name="share" /> Chia sẻ liên kết
         </button>
       </div>
+      <button type="button" className="btn btn-dark" style={{ width: '100%' }} onClick={openQrScannerSheet}>
+        <Icon name="qrScan" /> Quét mã QR bạn bè bằng Camera
+      </button>
     </div>
   );
 }
@@ -403,42 +408,97 @@ export function openBlockedAccountsSheet() {
 
 export function NotificationsPrefSheet() {
   const settings = useSettings();
+  const [pushOn, setPushOn] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getActivePushSubscription().then((sub) => {
+      if (alive) setPushOn(!!sub);
+    });
+    return () => { alive = false; };
+  }, []);
 
   const togglePush = (val) => {
     setSetting('notifications', val);
     api.setNotifications(val).catch((err) => { setSetting('notifications', !val); ui.error(err.message); });
   };
 
-  const toggleBrowser = async (val) => {
-    if (val) {
-      if (typeof Notification === 'undefined') { ui.warning('Trình duyệt này không hỗ trợ thông báo nền'); return; }
-      if (Notification.permission === 'denied') { ui.warning('Bạn đã tắt quyền thông báo trong cài đặt trình duyệt'); return; }
-      if (Notification.permission !== 'granted') {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') { ui.warning('Chưa cấp quyền thông báo'); return; }
+  const toggleWebPush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    try {
+      if (!pushOn) {
+        await subscribeWebPush(api);
+        setPushOn(true);
+        setSetting('browserAlerts', true);
+        vibrate(12);
+        ui.success('Đã bật Web Push thật trên thiết bị này!');
+      } else {
+        await unsubscribeWebPush(api);
+        setPushOn(false);
+        setSetting('browserAlerts', false);
+        ui.info('Đã tắt Web Push trên thiết bị này');
       }
+    } catch (err) {
+      ui.warning(err.message || 'Không bật được Web Push');
+    } finally {
+      setPushBusy(false);
     }
-    setSetting('browserAlerts', val);
+  };
+
+  const sendTestPush = async () => {
+    if (testBusy) return;
+    setTestBusy(true);
+    try {
+      const res = await api.pushTest();
+      if (res?.sent > 0) ui.success('Đã gửi thông báo đẩy thử tới thiết bị!');
+      else ui.warning(res?.error || 'Không gửi được thông báo thử');
+    } catch (err) {
+      ui.error(err.message || 'Không gửi được thông báo thử');
+    } finally {
+      setTestBusy(false);
+    }
   };
 
   return (
     <div className="gold-sheet">
       <div className="gold-sheet-head">
-        <h2>Thông báo</h2>
-        <p>Tùy chỉnh cách bạn nhận thông báo khoảnh khắc và tin nhắn mới từ bạn bè</p>
+        <h2>Thông báo &amp; Web Push</h2>
+        <p>Nhận thông báo tức thì kể cả khi đóng tab với chuẩn Web Push VAPID</p>
       </div>
       <div className="group" style={{ marginTop: 8 }}>
         <div className="cell">
           <span className="ic"><Icon name="bell" /></span>
-          <span className="grow">Thông báo đẩy Locket<span className="sub">Đồng bộ trạng thái nhận thông báo với tài khoản Locket</span></span>
+          <span className="grow">Thông báo tài khoản Locket<span className="sub">Đồng bộ trạng thái nhận thông báo với tài khoản Locket</span></span>
           <button type="button" className="switch gold-switch pressable" role="switch" aria-checked={settings.notifications ? 'true' : 'false'} onClick={() => togglePush(!settings.notifications)} />
         </div>
         <div className="cell">
           <span className="ic"><Icon name="megaphone" /></span>
-          <span className="grow">Thông báo trên trình duyệt<span className="sub">Hiển thị thông báo khi tab Locket đang chạy nền</span></span>
-          <button type="button" className="switch gold-switch pressable" role="switch" aria-checked={settings.browserAlerts ? 'true' : 'false'} onClick={() => toggleBrowser(!settings.browserAlerts)} />
+          <span className="grow">
+            Thông báo đẩy Web Push (PWA)
+            <span className="sub">
+              {!pushSupported
+                ? 'Cài app về Màn hình chính (iOS 16.4+) hoặc dùng Chrome/Edge để bật'
+                : pushOn ? 'Đang hoạt động — nhận thông báo nền & Locket hẹn giờ' : 'Bật để nhận thông báo đẩy từ máy chủ'}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="switch gold-switch pressable"
+            role="switch"
+            aria-checked={pushOn ? 'true' : 'false'}
+            disabled={pushBusy}
+            onClick={toggleWebPush}
+          />
         </div>
       </div>
+      {pushOn ? (
+        <button type="button" className="btn btn-gold-cta" style={{ marginTop: 12 }} disabled={testBusy} onClick={sendTestPush}>
+          <Icon name="bell" /> {testBusy ? 'Đang gửi thử…' : 'Gửi thông báo Web Push thử'}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -452,7 +512,7 @@ const INFO_PAGES = {
     title: 'Trung tâm trợ giúp',
     items: [
       ['Làm sao chụp ảnh & quay video?', 'Chạm nhẹ nút chụp tròn để chụp ảnh tức thì, hoặc nhấn giữ nút chụp để quay video tối đa 10 giây.'],
-      ['Làm sao dùng Diện mạo & Photobooth?', 'Chạm biểu tượng khuôn mặt ở góc trái dưới khung ngắm để gắn sticker bám theo mặt, hoặc chuyển sang tab PHOTOBOOTH để chụp ghép 4 tấm!'],
+      ['Làm sao dùng Diện mạo, 2 Camera & Photobooth?', 'Chọn Photobooth, Diện mạo hoặc 2 Camera ngay trên thanh công cụ bên dưới khung ngắm máy ảnh!'],
       ['Cách mở khóa Locket Gold?', 'Nhấn vào thẻ Locket Gold trên trang Hồ sơ để gửi yêu cầu mở khóa trực tiếp cho Quản trị viên.'],
     ],
   },
