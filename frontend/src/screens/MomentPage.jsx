@@ -1,42 +1,51 @@
-// One moment in the vertical pager: photo, or the ORIGINAL video when the moment has one.
+// One moment in the vertical pager: progressive direct-CDN photo (<200ms) or ORIGINAL video.
 import { memo, useEffect, useRef, useState } from 'react';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { CaptionPill } from '../components/CaptionPill.jsx';
 import { MyReactions } from './Interactions.jsx';
 import { Icon } from '../lib/icons.jsx';
-import { ago, fmtDuration, fullDate, thumb } from '../lib/format.js';
+import {
+  ago,
+  directImageUrl,
+  directVideoUrl,
+  fmtDuration,
+  fullDate,
+  isImageDecoded,
+  markImageDecoded,
+  thumb,
+} from '../lib/format.js';
 
-// Locket stores clips as HEVC (hvc1). Safari and many Chrome/Edge builds decode it; where the browser
-// cannot (error, no picture, or stuck loading), the same clip is requested as H.264, which the server
-// transcodes once and caches. Either way it is the original video, never the thumbnail.
-export function MomentVideo({ src, poster, onState }) {
+// Locket stores clips as HEVC (hvc1). Safari and many Chrome/Edge builds decode it directly from CDN;
+// if direct CDN or HEVC fails, fall back cleanly to proxied stream and then cached server H.264.
+export function MomentVideo({ src, proxySrc, poster, onState }) {
   const ref = useRef(null);
-  const [source, setSource] = useState(src);
+  const direct = src || proxySrc;
+  const proxy = proxySrc || src;
+  const [stage, setStage] = useState(direct && direct !== proxy ? 0 : 1); // 0=direct, 1=proxy, 2=h264
   const [failed, setFailed] = useState(false);
   const [shown, setShown] = useState(false);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [time, setTime] = useState({ t: 0, d: 0 });
-  const fallback = useRef(false);
+
+  const source = stage === 0 ? direct : stage === 1 ? proxy : `${proxy}${proxy.includes('?') ? '&' : '?'}v=h264`;
 
   const fail = () => {
-    if (!fallback.current) {
-      fallback.current = true;
-      setShown(false);
-      setSource(`${src}&v=h264`);
-      return;
-    }
-    setFailed(true);
+    setShown(false);
+    setStage((prev) => {
+      if (prev < 2) return prev + 1;
+      setFailed(true);
+      return prev;
+    });
   };
 
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
     v.play().catch(() => {});
-    const watchdog = setTimeout(() => { if (v.isConnected && v.readyState < 2) fail(); }, fallback.current ? 25000 : 6000);
+    const watchdog = setTimeout(() => { if (v.isConnected && v.readyState < 2) fail(); }, stage === 2 ? 25000 : 5000);
     return () => clearTimeout(watchdog);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source]);
+  }, [source, stage]);
 
   useEffect(() => { onState?.({ muted, paused, failed }); }, [muted, paused, failed, onState]);
 
@@ -66,6 +75,31 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
   const tapRef = useRef(0);
   const [heartPop, setHeartPop] = useState(0);
 
+  const directSrc = directImageUrl(m);
+  const lqipSrc = thumb(m.image, 360);
+  const ambientSrc = thumb(m.image, 128);
+  const directVid = m.video ? directVideoUrl(m) : null;
+
+  // Stage 0: direct CDN URL (fast <200ms) -> Stage 1: /api/thumb 360px fallback -> Stage 2: /api/media proxy fallback
+  const [fallbackStage, setFallbackStage] = useState(0);
+  const hdSrc = fallbackStage === 0 ? (directSrc || m.image) : fallbackStage === 1 ? (lqipSrc || m.image) : m.image;
+  const preDecoded = isImageDecoded(hdSrc);
+  const [hdLoaded, setHdLoaded] = useState(preDecoded);
+
+  useEffect(() => {
+    setFallbackStage(0);
+    setHdLoaded(isImageDecoded(directSrc || m.image));
+  }, [m.id, directSrc, m.image]);
+
+  const onHdError = () => {
+    setFallbackStage((s) => (s < 2 ? s + 1 : s));
+  };
+
+  const onHdLoad = (e) => {
+    markImageDecoded(hdSrc, e.currentTarget);
+    setHdLoaded(true);
+  };
+
   const onMediaClick = (e) => {
     if (m.mine || m.video || !onQuickReact) return;
     if (e.target.closest('button, a, video')) return;
@@ -82,11 +116,26 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
   return (
     <section className="page page-moment" data-id={m.id}>
       <div className="moment-ambient" aria-hidden="true">
-        <img src={thumb(m.image, 128)} alt="" loading="lazy" decoding="async" draggable="false" />
+        <img src={ambientSrc} alt="" loading="eager" decoding="async" draggable="false" />
       </div>
       <div className="moment-media" onClick={onMediaClick}>
-        <img src={m.image} alt={m.caption || `Khoảnh khắc của ${m.user.name}`} loading={active ? 'eager' : 'lazy'} decoding="async" draggable="false" />
-        {m.video && active ? <MomentVideo src={m.video} poster={m.image} /> : null}
+        {/* Instant lightweight preview layer while HD CDN photo loads/decodes (zero center spinner) */}
+        {lqipSrc && !hdLoaded ? (
+          <img className="moment-lqip" src={lqipSrc} alt="" decoding="async" draggable="false" aria-hidden="true" />
+        ) : null}
+        <img
+          className={`moment-hd ${preDecoded ? 'instant' : hdLoaded ? 'ready' : ''}`}
+          src={hdSrc}
+          alt={m.caption || `Khoảnh khắc của ${m.user.name}`}
+          loading="eager"
+          decoding="async"
+          fetchPriority={active ? 'high' : 'auto'}
+          referrerPolicy="no-referrer"
+          draggable="false"
+          onLoad={onHdLoad}
+          onError={onHdError}
+        />
+        {m.video && active ? <MomentVideo src={directVid} proxySrc={m.video} poster={hdLoaded ? hdSrc : lqipSrc} /> : null}
         {m.video && !active ? <span className="vbadge"><Icon name="play" /><b>Video</b></span> : null}
         <CaptionPill overlay={m.overlay} playing={playingMusic} onPlay={(url) => onMusic(m.id, url)} />
         {!m.mine ? <MyReactions list={m.myReactions} /> : null}

@@ -1142,6 +1142,69 @@ def test_stage4_webpush_vapid_subscribe_and_send(isolated_data, monkeypatch):
     assert r_unsub.json()["subscribedCount"] == 0
 
 
+def test_feed_speed_direct_cdn_thumb_alias_and_prewarm(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    import asyncio
+    import hashlib
+    import io
+    from PIL import Image as PilImage
+
+    sid = main.store.new_id()
+    main.store.register(sid, _MockUserProvider("uid_fast", "fast@example.com", "Huy", "huyfast"))
+    client = TestClient(main.app)
+    client.cookies.set(config.COOKIE_NAME, sid)
+
+    # 1. CSP allows direct CDN image loading from firebasestorage & locketcamera
+    r_health = client.get("/api/health")
+    csp = r_health.headers.get("content-security-policy", "")
+    assert "https://firebasestorage.googleapis.com" in csp
+    assert "https://*.locketcamera.com" in csp
+
+    # 2. Pre-warm background task downloads each URL ONCE and generates BOTH 128px and 360px WebP thumbs
+    buf = io.BytesIO()
+    PilImage.new("RGB", (600, 600), (255, 180, 60)).save(buf, format="JPEG")
+    jpg_bytes = buf.getvalue()
+    fetch_count = 0
+
+    class _FakeStreamResp:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self, chunk_size=65536):
+            yield jpg_bytes
+
+    class _FakeHttpClient:
+        def stream(self, method, url):
+            nonlocal fetch_count
+            fetch_count += 1
+            return _FakeStreamResp()
+
+    monkeypatch.setattr(main, "_get_media_client", lambda: _FakeHttpClient())
+
+    cdn_url = "https://firebasestorage.googleapis.com/v0/b/locket-img/o/users%2Fu1%2Fmoments%2Fthumbnails%2Fm1.webp?alt=media"
+    warmed = asyncio.run(main._prewarm_thumbnails([cdn_url]))
+    assert warmed == 2
+    assert fetch_count == 1  # single download produced BOTH 128 and 360 WebP cache files!
+
+    h = hashlib.sha256(cdn_url.encode()).hexdigest()[:40]
+    assert (config.THUMBS_DIR / f"{h}_128.webp").is_file()
+    assert (config.THUMBS_DIR / f"{h}_360.webp").is_file()
+
+    # 3. /api/thumb hits the pre-warmed disk cache directly (0 extra upstream fetches!)
+    r_t128 = client.get("/api/thumb", params={"u": cdn_url, "w": 128})
+    r_t360 = client.get("/api/thumb", params={"u": cdn_url, "w": 360})
+    assert r_t128.status_code == 200 and r_t128.headers["content-type"] == "image/webp"
+    assert r_t360.status_code == 200 and r_t360.headers["content-type"] == "image/webp"
+    assert fetch_count == 1
+
+
+
 
 
 

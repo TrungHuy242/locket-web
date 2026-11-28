@@ -83,7 +83,7 @@ class _SelectiveGZipMiddleware:
         self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope.get("path", "") not in ("/api/media", "/api/memories/export"):
+        if scope["type"] == "http" and scope.get("path", "") not in ("/api/media", "/api/thumb", "/api/memories/export"):
             await self.gzip(scope, receive, send)
             return
         await self.app(scope, receive, send)
@@ -153,9 +153,13 @@ async def security_headers(request: Request, call_next):
     response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(self), geolocation=(self)")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+        "default-src 'self'; "
+        "img-src 'self' blob: data: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.locketcamera.com https://locket-img.appspot.com https://lh3.googleusercontent.com https://*.mzstatic.com https://*.scdn.co https://*.dzcdn.net; "
+        "media-src 'self' blob: https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.locketcamera.com; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
-        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        "script-src 'self'; "
+        "connect-src 'self' https://firebasestorage.googleapis.com https://storage.googleapis.com https://*.locketcamera.com https://locket-img.appspot.com https://lh3.googleusercontent.com; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     )
     if is_api:
         response.headers.setdefault("Cache-Control", "no-store")
@@ -697,18 +701,24 @@ def get_captions(p: Provider = Depends(current)):
 
 
 @app.get("/api/feed")
-def feed(
+async def feed(
     before: Optional[str] = Query(default=None, max_length=80),
     limit: int = Query(default=30, ge=1, le=60),
     refresh: bool = False,
     p: Provider = Depends(current),
 ):
-    """One page of the moment history, newest first. `before` is the cursor returned by the previous page."""
-    return _with_public_badges(p.feed(before=before, limit=limit, refresh=refresh))
+    """One page of the moment history, newest first. Pre-warms 128/360 WebP thumbs for newest 15 moments in background."""
+    data = await run_in_threadpool(p.feed, before, limit, refresh)
+    result = _with_public_badges(data)
+    if not before and isinstance(result, dict):
+        urls = _extract_warm_image_urls(result.get("moments") or [], limit=15)
+        if urls:
+            asyncio.create_task(_prewarm_thumbnails(urls))
+    return result
 
 
 @app.get("/api/memories")
-def memories(
+async def memories(
     before: Optional[str] = Query(default=None, max_length=80),
     limit: int = Query(default=60, ge=1, le=120),
     kind: str = Query(default="all", pattern="^(all|photo|video)$"),
@@ -720,8 +730,24 @@ def memories(
     p: Provider = Depends(current),
 ):
     """The whole synced history, newest first, filtered by type / author / period / text, with facet counts."""
-    return _with_public_badges(p.memories(before=before, limit=limit, kind=kind, author=author or None, q=q.strip(),
-                                          year=year, month=month if year else None, tz_minutes=tz))
+    data = await run_in_threadpool(
+        lambda: p.memories(
+            before=before,
+            limit=limit,
+            kind=kind,
+            author=author or None,
+            q=q.strip(),
+            year=year,
+            month=month if year else None,
+            tz_minutes=tz,
+        )
+    )
+    result = _with_public_badges(data)
+    if not before and isinstance(result, dict):
+        urls = _extract_warm_image_urls(result.get("moments") or [], limit=15)
+        if urls:
+            asyncio.create_task(_prewarm_thumbnails(urls))
+    return result
 
 
 class ExportBody(BaseModel):
@@ -1138,6 +1164,94 @@ def _host_allowed(host: str) -> bool:
 THUMB_WIDTHS = (128, 360)
 THUMB_CACHE_HEADER = "private, max-age=2592000, immutable"
 MEDIA_CACHE_HEADER = "private, max-age=2592000, immutable"
+_warming_urls: set[str] = set()
+
+
+def _extract_warm_image_urls(moments: list, limit: int = 15) -> list[str]:
+    """Extract up to `limit` unique allowed upstream image URLs from feed/memories moments for pre-warming."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in moments or []:
+        if not isinstance(m, dict):
+            continue
+        raw = str(m.get("rawImage") or "").strip()
+        if not raw:
+            img = str(m.get("image") or "").strip()
+            if img.startswith(("/api/media", "/api/thumb")):
+                qs = parse_qs(urlparse(img).query)
+                raw = (qs.get("u") or [""])[0].strip()
+            else:
+                raw = img
+        if not raw or raw in seen:
+            continue
+        parsed = urlparse(raw)
+        if parsed.scheme != "https" or not _host_allowed(parsed.hostname or "") or parsed.port not in (None, 443):
+            continue
+        seen.add(raw)
+        out.append(raw)
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _prewarm_thumbnails(urls: list[str]) -> int:
+    """Background pre-warmer: downloads each uncached moment image ONCE and encodes both 128px & 360px WebP thumbs."""
+    if not urls:
+        return 0
+    sem = asyncio.Semaphore(3)
+    warmed = 0
+
+    async def _warm_one(url: str) -> None:
+        nonlocal warmed
+        h = hashlib.sha256(url.encode()).hexdigest()[:40]
+        missing = [w for w in THUMB_WIDTHS if not (config.THUMBS_DIR / f"{h}_{w}.webp").exists()]
+        if not missing or url in _warming_urls:
+            return
+        _warming_urls.add(url)
+        try:
+            async with sem:
+                # Re-check inside semaphore
+                missing = [w for w in THUMB_WIDTHS if not (config.THUMBS_DIR / f"{h}_{w}.webp").exists()]
+                if not missing:
+                    return
+                client = _get_media_client()
+                async with client.stream("GET", url) as upstream:
+                    if upstream.status_code != 200 or not upstream.headers.get("content-type", "").startswith("image/"):
+                        return
+                    if "svg" in upstream.headers.get("content-type", "").lower():
+                        return
+                    buf = bytearray()
+                    async for chunk in upstream.aiter_bytes(64 * 1024):
+                        buf.extend(chunk)
+                        if len(buf) > config.MAX_IMAGE_BYTES:
+                            return
+                    raw = bytes(buf)
+                for w in missing:
+                    cache_path = config.THUMBS_DIR / f"{h}_{w}.webp"
+                    if not cache_path.exists():
+                        await run_in_threadpool(_encode_thumb, raw, w, cache_path)
+                        warmed += 1
+        except Exception as exc:
+            log.debug("Thumbnail pre-warm skipped for %s: %s", url[:60], exc)
+        finally:
+            _warming_urls.discard(url)
+
+    await asyncio.gather(*(_warm_one(u) for u in urls), return_exceptions=True)
+    return warmed
+
+
+@app.get("/api/thumb")
+async def thumb_endpoint(
+    u: str = Query(max_length=2000),
+    w: int = Query(default=360),
+    p: Provider = Depends(current),
+):
+    """Dedicated fast WebP thumbnail endpoint (128px & 360px) sharing disk cache with /api/media."""
+    parsed = urlparse(u)
+    if parsed.scheme != "https" or not _host_allowed(parsed.hostname or "") or parsed.port not in (None, 443):
+        raise HTTPException(status_code=400, detail="Nguồn media không được phép.")
+    width = 128 if w <= 192 else 360
+    return await _thumbnail(u, width)
 
 
 def _encode_thumb(raw: bytes, width: int, cache: Path) -> bytes:

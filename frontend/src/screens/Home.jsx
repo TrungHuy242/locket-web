@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { Avatar } from '../components/Avatar.jsx';
 import { getCameraTheme } from '../lib/cameraThemes.js';
 import { Icon } from '../lib/icons.jsx';
-import { ago, downloadBlob, thumb, vibrate } from '../lib/format.js';
+import { ago, directImageUrl, directVideoUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
 import { useSettings } from '../lib/settings.js';
 import { siteConfigStore, useSiteConfig } from '../lib/siteConfig.js';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
@@ -390,6 +390,61 @@ export function Home({ under }) {
     return undefined;
   }, [current, covered, loadActivity, settings.ghostView]);
 
+  /* ------------------------------------------------ 5-Step GPU Feed Prefetcher (images + next video) */
+  const videoWarmRef = useRef(null);
+  useEffect(() => {
+    if (!visible.length || covered) return undefined;
+    // currentIdx = -1 when on Camera (prefetches moments 0..4 immediately for <50ms swipe down!)
+    const currentIdx = index > 0 ? index - 1 : -1;
+    const offsets = [1, 2, -1, 3, 4, 5];
+    for (const off of offsets) {
+      const targetIdx = currentIdx + off;
+      if (targetIdx < 0 || targetIdx >= visible.length) continue;
+      const item = visible[targetIdx];
+      if (!item) continue;
+      const hd = directImageUrl(item);
+      if (hd) prefetchAndDecodeImage(hd);
+      if (off <= 2 && item.image) {
+        // Warm tiny ambient + preview thumbs in parallel
+        prefetchAndDecodeImage(thumb(item.image, 128));
+      }
+    }
+
+    // Preload video metadata/first bytes for currentIndex + 1 so video starts playing instantly on swipe
+    const nextItem = visible[currentIdx + 1];
+    const nextVidUrl = nextItem?.video ? (directVideoUrl(nextItem) || nextItem.video) : '';
+    let preloadLink = document.head.querySelector('link[data-locket-vid-preload="1"]');
+    if (nextVidUrl) {
+      if (!preloadLink) {
+        preloadLink = document.createElement('link');
+        preloadLink.rel = 'preload';
+        preloadLink.as = 'video';
+        preloadLink.dataset.locketVidPreload = '1';
+        document.head.appendChild(preloadLink);
+      }
+      if (preloadLink.href !== nextVidUrl) preloadLink.href = nextVidUrl;
+
+      if (!videoWarmRef.current) {
+        const v = document.createElement('video');
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'metadata';
+        videoWarmRef.current = v;
+      }
+      if (videoWarmRef.current.src !== nextVidUrl) {
+        videoWarmRef.current.src = nextVidUrl;
+        try { videoWarmRef.current.load(); } catch { /* ignore */ }
+      }
+    } else if (preloadLink) {
+      preloadLink.remove();
+    }
+
+    return () => {
+      const link = document.head.querySelector('link[data-locket-vid-preload="1"]');
+      if (link && !visible.length) link.remove();
+    };
+  }, [index, visible, covered]);
+
   /* ------------------------------------------------ caption music */
   const stopMusic = useCallback(() => {
     player.current?.pause();
@@ -565,7 +620,7 @@ export function Home({ under }) {
 
   let emptyBody;
   if (!visible.length) {
-    if (!feed.loaded) emptyBody = <><Spinner size="lg" className="center" /><span style={{ marginTop: 14 }}>Đang tải khoảnh khắc từ Locket…</span></>;
+    if (!feed.loaded) emptyBody = <div className="feed-boot-shimmer" role="status" aria-label="Đang tải khoảnh khắc"><span>Đang chuẩn bị khoảnh khắc…</span></div>;
     else if (feed.error) emptyBody = <><b>Không tải được bảng tin</b>{feed.error}<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={() => { setFeed((f) => ({ ...f, loaded: false, error: null })); loadFeed({ refresh: true }); }}>Thử lại</button></>;
     else if (filterUid && loadedCount < feed.total) emptyBody = <><b>Chưa thấy khoảnh khắc nào</b>Chưa có trong {loadedCount} khoảnh khắc đã tải.<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={loadMore}>Tải thêm</button></>;
     else emptyBody = <><b>Chưa có khoảnh khắc nào</b>Chụp một tấm ảnh hoặc thêm bạn bè để bắt đầu.</>;
@@ -592,7 +647,7 @@ export function Home({ under }) {
         <CameraPage active={index === 0 && !covered} latest={moments[0]} secondLatest={moments[1]} onPreviewChange={setPreviewing} onPosted={onPosted} onOpenHistory={() => goTo(1)} />
         {visible.length
           ? visible.map((m, i) => (
-            Math.abs(i + 1 - index) <= 2 ? (
+            (i + 1 >= index - 1 && i + 1 <= index + 3) ? (
               <MomentPage key={m.id} moment={m} active={i + 1 === index && !covered} playingMusic={music === m.id}
                 onMusic={toggleMusic} onComments={showComments} onQuickReact={onQuickReact} />
             ) : (

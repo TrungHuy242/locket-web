@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { Avatar } from './Avatar.jsx';
 import { CaptionPill } from './CaptionPill.jsx';
 import { Icon } from '../lib/icons.jsx';
-import { downloadBlob, fullDate } from '../lib/format.js';
+import { directImageUrl, directVideoUrl, downloadBlob, fullDate, prefetchAndDecodeImage, thumb } from '../lib/format.js';
 import { pushBack } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
 import { MomentVideo } from '../screens/MomentPage.jsx';
@@ -47,13 +47,18 @@ export function MemoryViewer({ list, index, hasMore, onIndex, onClose, onNeedMor
     return () => window.removeEventListener('keydown', onKey);
   }, [go]);
 
-  // preload neighbours so swiping feels instant
+  // preload neighbours directly from CDN + decode into GPU so swiping feels instant
   useEffect(() => {
-    [list[index + 1], list[index - 1]].forEach((x) => { if (x) { const img = new Image(); img.src = x.image; } });
+    [list[index + 1], list[index + 2], list[index - 1]].forEach((x) => {
+      if (x) prefetchAndDecodeImage(directImageUrl(x));
+    });
   }, [index, list]);
 
   const [pop, setPop] = useState(null);
+  const [imgFallback, setImgFallback] = useState(0);
+  useEffect(() => { setImgFallback(0); }, [m?.id]);
   if (!m) return null;
+  const memImgSrc = imgFallback === 0 ? (directImageUrl(m) || m.image) : imgFallback === 1 ? thumb(m.image, 360) : m.image;
 
   const onPointerDown = (e) => { touch.current = { x: e.clientX, y: e.clientY }; };
   const onPointerUp = (e) => {
@@ -106,8 +111,15 @@ export function MemoryViewer({ list, index, hasMore, onIndex, onClose, onNeedMor
       <div className="mem-stage">
         <button type="button" className="icon-btn mem-nav prev" aria-label="Khoảnh khắc trước" disabled={index === 0} onClick={() => go(-1)}><Icon name="chevLeft" /></button>
         <div className="moment-media mem-media" key={m.id}>
-          <img src={m.image} alt={m.caption || `Khoảnh khắc của ${m.user.name}`} draggable="false" />
-          {m.video ? <MomentVideo src={m.video} poster={m.image} /> : null}
+          <img
+            src={memImgSrc}
+            alt={m.caption || `Khoảnh khắc của ${m.user.name}`}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            draggable="false"
+            onError={() => setImgFallback((s) => (s < 2 ? s + 1 : s))}
+          />
+          {m.video ? <MomentVideo src={directVideoUrl(m)} proxySrc={m.video} poster={memImgSrc} /> : null}
           <CaptionPill overlay={m.overlay} playing={music} onPlay={playMusic} />
           {!m.mine ? <MyReactions list={m.myReactions} /> : null}
           {pop ? <span key={pop} className="react-pop">{pop.split('-')[0]}</span> : null}

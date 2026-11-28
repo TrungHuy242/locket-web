@@ -9,6 +9,40 @@
 const VERSION = '__VERSION__';
 const SHELL = __SHELL__;
 const SHELL_CACHE = `locket-shell-${VERSION}`;
+const MEDIA_CACHE = 'locket-media-v1';
+const MAX_MEDIA_ENTRIES = 300;
+
+function isImmutableMediaRequest(req, url) {
+  if (req.method !== 'GET') return false;
+  if (req.headers.get('range')) return false;
+  // Same-origin thumbnails (/api/thumb or /api/media?w=...)
+  if (url.origin === self.location.origin) {
+    return url.pathname === '/api/thumb' || (url.pathname === '/api/media' && url.searchParams.has('w'));
+  }
+  // Direct immutable CDN images from Firebase Storage & Locket CDNs (skip large videos)
+  const host = url.hostname.toLowerCase();
+  const isCdnHost = host === 'firebasestorage.googleapis.com'
+    || host === 'storage.googleapis.com'
+    || host === 'locket-img.appspot.com'
+    || host === 'lh3.googleusercontent.com'
+    || host === 'locketcamera.com'
+    || host.endsWith('.locketcamera.com');
+  if (!isCdnHost) return false;
+  const lowerPath = (url.pathname + url.search).toLowerCase();
+  if (req.destination === 'video' || lowerPath.includes('/videos/') || /\.(mp4|mov|m4v|webm)(\?|$|%)/.test(lowerPath)) {
+    return false;
+  }
+  return true;
+}
+
+async function trimMediaCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= MAX_MEDIA_ENTRIES) return;
+    const overflow = keys.length - MAX_MEDIA_ENTRIES;
+    await Promise.all(keys.slice(0, overflow).map((k) => cache.delete(k)));
+  } catch { /* ignore quota trim errors */ }
+}
 
 self.addEventListener('install', (event) => {
   // 'reload' skips the HTTP cache so a new version never precaches stale files
@@ -19,7 +53,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
-    await Promise.all(names.filter((n) => n.startsWith('locket-') && n !== SHELL_CACHE).map((n) => caches.delete(n)));
+    // Preserve MEDIA_CACHE across app shell updates so cached Feed/History photos stay instant
+    await Promise.all(names.filter((n) => n.startsWith('locket-') && n !== SHELL_CACHE && n !== MEDIA_CACHE).map((n) => caches.delete(n)));
     await self.clients.claim();
   })());
 });
@@ -36,8 +71,24 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // CacheFirst (up to 300 entries, FIFO eviction) for immutable Locket/Firebase CDN photos & /api/thumb
+  if (isImmutableMediaRequest(req, url)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(MEDIA_CACHE);
+      const hit = await cache.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res && (res.ok || res.type === 'opaque')) {
+        cache.put(req, res.clone()).then(() => trimMediaCache(cache)).catch(() => {});
+      }
+      return res;
+    })());
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;          // fonts etc.: browser HTTP cache
-  if (url.pathname.startsWith('/api/')) return;              // private data: network only, never cached
+  if (url.pathname.startsWith('/api/')) return;              // private API JSON: network only, never cached
   if (url.pathname === '/sw.js') return;
 
   if (req.mode === 'navigate') {
