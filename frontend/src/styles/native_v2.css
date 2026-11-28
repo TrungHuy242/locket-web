@@ -392,19 +392,34 @@
 .vf-ai-shimmer b { font-size: 17px; font-weight: 900; }
 .vf-ai-shimmer small { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .72); }
 
-/* Visual Creative Tools Bottom Sheet (Hiệu ứng & Công cụ) */
+/* Background Scroll Lock while Bottom Sheet is open (prevents body & vertical Locket pager scroll) */
+html.sheet-scroll-lock,
+body.sheet-scroll-lock {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
+html.sheet-scroll-lock .pager,
+html.sheet-scroll-lock .view-scroll {
+  overflow: hidden !important;
+  touch-action: none !important;
+}
+
+/* Visual Creative Tools Bottom Sheet (Hiệu ứng & Công cụ) — Native iOS Sheet Physics */
 .ct-portal {
   position: fixed;
   inset: 0;
   z-index: 66;
   pointer-events: auto;
+  overscroll-behavior: none;
 }
 .ct-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.42);
+  background: rgba(0, 0, 0, 0.46);
   opacity: 0;
-  transition: opacity .26s ease;
+  transition: opacity 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: opacity;
+  touch-action: none;
 }
 .ct-portal.in .ct-backdrop { opacity: 1; }
 .ct-sheet {
@@ -412,48 +427,66 @@
   left: 0;
   right: 0;
   bottom: 0;
-  max-height: min(76dvh, 620px);
+  max-height: min(78dvh, 620px);
   display: flex;
   flex-direction: column;
   background: rgba(24, 24, 27, 0.96);
   backdrop-filter: blur(28px) saturate(1.4);
   -webkit-backdrop-filter: blur(28px) saturate(1.4);
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-top: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 30px 30px 0 0;
   color: #fff;
   box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.62);
-  transform: translateY(100%);
-  transition: transform .38s var(--ease-ios);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transform: translate3d(0, 100%, 0);
+  transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1);
   will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overscroll-behavior: contain;
 }
-.ct-portal.in .ct-sheet { transform: translateY(0); }
+/* Seamless elastic apron underneath the sheet so upward rubber-band drag never exposes a gap */
+.ct-sheet::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% - 2px);
+  height: 76px;
+  background: rgba(24, 24, 27, 0.96);
+  pointer-events: none;
+}
+.ct-portal.in .ct-sheet { transform: translate3d(0, 0, 0); }
 @media (min-width: 769px) {
   .ct-sheet {
     left: 50%;
     right: auto;
     bottom: 24px;
-    width: min(460px, calc(100vw - 40px));
+    width: min(468px, calc(100vw - 40px));
+    padding-bottom: 0;
     border-radius: 28px;
     border: 1px solid rgba(255, 255, 255, 0.14);
-    transform: translate(-50%, 28px) scale(.96);
+    transform: translate3d(-50%, 26px, 0) scale(0.96);
     opacity: 0;
-    transition: transform .3s var(--ease-ios), opacity .2s ease;
+    transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease;
   }
-  .ct-portal.in .ct-sheet { transform: translate(-50%, 0) scale(1); opacity: 1; }
+  .ct-sheet::after { display: none; }
+  .ct-portal.in .ct-sheet { transform: translate3d(-50%, 0, 0) scale(1); opacity: 1; }
 }
 .ct-grab {
   flex: none;
   padding: 10px 0 6px;
   display: grid;
   place-items: center;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
 }
 .ct-grab i {
   display: block;
   width: 38px;
   height: 4.5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.28);
 }
 .ct-head {
   flex: none;
@@ -461,6 +494,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 2px 18px 10px;
+  touch-action: none;
 }
 .ct-head-title { display: flex; align-items: center; gap: 8px; }
 .ct-head-ic {
@@ -499,7 +533,8 @@
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px 16px calc(var(--sab) + 18px);
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 16px calc(env(safe-area-inset-bottom, 0px) + 22px);
   scrollbar-width: none;
 }
 .ct-body::-webkit-scrollbar { display: none; }
@@ -596,17 +631,29 @@
 .ct-date-meta b { display: block; font-size: 13.5px; font-weight: 800; }
 .ct-date-meta small { display: block; font-size: 11.5px; font-weight: 600; color: rgba(255, 255, 255, 0.56); margin-top: 1px; }
 
-/* Group 2: Film & CCD Real Color Preview Cards */
-.ct-film-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 9px;
+/* Group 2: Film & CCD Real Color Preview Horizontal Carousel */
+.ct-film-carousel {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 2px 6px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
 }
+.ct-film-carousel::-webkit-scrollbar { display: none; }
 .ct-film-card {
+  flex: none;
+  width: 78px;
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   color: rgba(255, 255, 255, 0.78);
 }
 .ct-film-card.on { color: #ffe27a; }

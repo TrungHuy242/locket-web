@@ -1,7 +1,8 @@
 // Viewfinder overlays, rich caption editor, visual Creative Tools bottom sheet, and recipient groups picker.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Avatar } from '../../components/Avatar.jsx';
+import { useBottomSheetGesture } from '../../hooks/useBottomSheetGesture.js';
 import { Icon, SYMBOLS, SymbolIcon } from '../../lib/icons.jsx';
 import { FILTERS, filterById } from '../../lib/filters.js';
 import { FILM_PRESETS, formatQuartzDate } from '../../lib/filmPresets.js';
@@ -135,20 +136,35 @@ export function CreativeToolsSheet({
   onResetAll,
 }) {
   const [entered, setEntered] = useState(false);
+  const sheetRef = useRef(null);
+  const backdropRef = useRef(null);
+  const scrollRef = useRef(null);
+
+  const { dismissAnimated } = useBottomSheetGesture({
+    open,
+    sheetRef,
+    backdropRef,
+    scrollRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (!open) {
       setEntered(false);
       return undefined;
     }
-    const raf = requestAnimationFrame(() => setEntered(true));
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setEntered(true));
+    });
+    const onKey = (e) => { if (e.key === 'Escape') dismissAnimated(); };
     window.addEventListener('keydown', onKey);
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open, dismissAnimated]);
 
   if (!open) return null;
 
@@ -166,11 +182,11 @@ export function CreativeToolsSheet({
       aria-modal="true"
       aria-label="Hiệu ứng và Công cụ"
     >
-      <div className="ct-backdrop" onClick={onClose} />
-      <div className="ct-sheet" onClick={(e) => e.stopPropagation()}>
-        <div className="ct-grab" onClick={onClose}><i /></div>
+      <div ref={backdropRef} className="ct-backdrop" onClick={() => dismissAnimated()} />
+      <div ref={sheetRef} className="ct-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="ct-grab" data-sheet-handle="true" onClick={() => dismissAnimated()}><i /></div>
 
-        <div className="ct-head">
+        <div className="ct-head" data-sheet-handle="true">
           <div className="ct-head-title">
             <span className="ct-head-ic"><Icon name="sparkles" /></span>
             <h3>Hiệu ứng &amp; Công cụ</h3>
@@ -185,20 +201,20 @@ export function CreativeToolsSheet({
                 Đặt lại
               </button>
             ) : null}
-            <button type="button" className="ct-close-btn" aria-label="Đóng" onClick={onClose}>
+            <button type="button" className="ct-close-btn" aria-label="Đóng" onClick={() => dismissAnimated()}>
               <Icon name="closeSm" />
             </button>
           </div>
         </div>
 
-        <div className="ct-body">
+        <div ref={scrollRef} className="ct-body">
           {/* Nhóm 1: Chế độ chụp với hình minh họa SVG trực quan */}
           <div className="ct-sec-label">Chế độ chụp</div>
           <div className="ct-mode-grid">
             <button
               type="button"
               className={`ct-mode-card pressable ${isStandard ? 'on' : ''}`}
-              onClick={() => { vibrate(8); onSelectStandard(); onClose(); }}
+              onClick={() => { vibrate(8); onSelectStandard(); dismissAnimated(240); }}
             >
               <div className="ct-mode-art"><ModeArtStandard /></div>
               <span className="ct-mode-name">Chụp thường</span>
@@ -208,7 +224,7 @@ export function CreativeToolsSheet({
             <button
               type="button"
               className={`ct-mode-card pressable ${mode === 'photo' && dualCam ? 'on' : ''}`}
-              onClick={() => { vibrate(8); onSelectDual(); onClose(); }}
+              onClick={() => { vibrate(8); onSelectDual(); dismissAnimated(240); }}
             >
               <div className="ct-mode-art"><ModeArtDual /></div>
               <span className="ct-mode-name">2 Camera</span>
@@ -219,7 +235,7 @@ export function CreativeToolsSheet({
               <button
                 type="button"
                 className={`ct-mode-card pressable ${mode === 'booth' ? 'on' : ''}`}
-                onClick={() => { vibrate(8); onSelectBooth(); onClose(); }}
+                onClick={() => { vibrate(8); onSelectBooth(); dismissAnimated(240); }}
               >
                 <div className="ct-mode-art"><ModeArtBooth /></div>
                 <span className="ct-mode-name">Photobooth</span>
@@ -276,9 +292,14 @@ export function CreativeToolsSheet({
             />
           </div>
 
-          {/* Nhóm 2: Bộ lọc màu Film & CCD với thumbnail màu thực tế */}
+          {/* Nhóm 2: Carousel vuốt ngang Bộ lọc màu Film & CCD với ảnh xem trước màu thực tế */}
           <div className="ct-sec-label">Bộ lọc màu Film &amp; CCD</div>
-          <div className="ct-film-grid" role="radiogroup" aria-label="Bộ lọc màu Film và CCD">
+          <div
+            className="ct-film-carousel"
+            data-horizontal-scroll="true"
+            role="radiogroup"
+            aria-label="Bộ lọc màu Film và CCD"
+          >
             {FILM_PRESETS.map((f) => {
               const selected = filmId === f.id;
               return (
@@ -291,7 +312,7 @@ export function CreativeToolsSheet({
                   onClick={() => { vibrate(8); onSelectFilm(f.id); }}
                 >
                   <span className={`ct-film-thumb f-${f.id}`}>
-                    <img src={thumbSrc} alt="" style={f.css ? { filter: f.css } : undefined} />
+                    <img src={thumbSrc} alt="" draggable="false" style={f.css ? { filter: f.css } : undefined} />
                     {selected ? <span className="ct-film-check"><Icon name="check" /></span> : null}
                   </span>
                   <span className="ct-film-name">{f.name}</span>
