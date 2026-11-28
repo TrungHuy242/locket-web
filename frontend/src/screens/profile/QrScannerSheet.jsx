@@ -1,7 +1,9 @@
 // Direct Camera QR Scanner for adding Locket friends (native BarcodeDetector + jsQR fallback + image upload).
-import { useEffect, useRef, useState } from 'react';
+// Shares hardware exclusively via singleton cameraManager so switching Camera <-> QR Scanner never causes black screens on iOS.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
 import { api } from '../../api.js';
+import { cameraManager } from '../../lib/cameraManager.js';
 import { vibrate } from '../../lib/format.js';
 import { Icon } from '../../lib/icons.jsx';
 import { nav } from '../../ui/nav.jsx';
@@ -28,8 +30,12 @@ export function QrScannerSheet({ onClose }) {
   const [camError, setCamError] = useState('');
   const [busy, setBusy] = useState(false);
   const handledRef = useRef(false);
+  const aliveRef = useRef(true);
+  const timerRef = useRef(0);
+  const probeRef = useRef(null);
+  const detectorRef = useRef(null);
 
-  const handleDecoded = async (rawValue) => {
+  const handleDecoded = useCallback(async (rawValue) => {
     if (handledRef.current) return;
     const uname = extractUsernameFromQr(rawValue);
     if (!uname) {
@@ -42,6 +48,7 @@ export function QrScannerSheet({ onClose }) {
     setStatus(`Đang tìm @${uname}…`);
     try {
       const found = await api.lookup(uname);
+      cameraManager.release('qr-scanner');
       onClose?.();
       setTimeout(() => nav.push('friend', { uid: found.uid, user: found }), 80);
     } catch (err) {
@@ -49,89 +56,118 @@ export function QrScannerSheet({ onClose }) {
       setBusy(false);
       setStatus(err.status === 404 ? `Không tìm thấy @${uname} trên Locket` : (err.message || 'Không tra được tài khoản'));
     }
-  };
+  }, [onClose]);
 
-  useEffect(() => {
-    let stream = null;
-    let timer = 0;
-    let alive = true;
-    const probe = document.createElement('canvas');
-    const pctx = probe.getContext('2d', { willReadFrequently: true });
-    let detector = null;
-    if ('BarcodeDetector' in window) {
+  const stopScanner = useCallback(() => {
+    clearInterval(timerRef.current);
+    timerRef.current = 0;
+    cameraManager.release('qr-scanner');
+  }, []);
+
+  const startScanner = useCallback(async ({ forceRestart = false } = {}) => {
+    if (!aliveRef.current || document.hidden) return;
+    setCamError('');
+    if (!probeRef.current) {
+      const cnv = document.createElement('canvas');
+      probeRef.current = { cnv, ctx: cnv.getContext('2d', { willReadFrequently: true }) };
+    }
+    if (detectorRef.current === null && 'BarcodeDetector' in window) {
       try {
-        detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        detectorRef.current = new window.BarcodeDetector({ formats: ['qr_code'] });
       } catch {
-        detector = null;
+        detectorRef.current = undefined;
       }
     }
 
-    (async () => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCamError('Trình duyệt không hỗ trợ mở camera. Bạn có thể chọn ảnh chụp mã QR từ máy.');
+    try {
+      const res = await cameraManager.acquire({
+        owner: 'qr-scanner',
+        videoEl: videoRef.current,
+        facingMode: 'environment',
+        width: 1280,
+        height: 720,
+        forceRestart,
+      });
+      if (!res || res.aborted || !aliveRef.current) {
+        if (!aliveRef.current) cameraManager.release('qr-scanner');
         return;
       }
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        });
-        if (!alive) { stream.getTracks().forEach((t) => t.stop()); return; }
-        const v = videoRef.current;
-        if (v) {
-          v.srcObject = stream;
-          await v.play().catch(() => {});
-        }
-        timer = setInterval(async () => {
-          const vid = videoRef.current;
-          if (!alive || handledRef.current || !vid || vid.readyState < 2 || !vid.videoWidth) return;
-          if (detector) {
-            try {
-              const codes = await detector.detect(vid);
-              if (codes?.[0]?.rawValue) {
-                handleDecoded(codes[0].rawValue);
-                return;
-              }
-            } catch {
-              detector = null;
-            }
-          }
-          const w = Math.min(480, vid.videoWidth);
-          const h = Math.round((w * vid.videoHeight) / vid.videoWidth);
-          probe.width = w;
-          probe.height = h;
-          pctx.drawImage(vid, 0, 0, w, h);
-          const imgData = pctx.getImageData(0, 0, w, h);
-          const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
-          if (decoded?.data) handleDecoded(decoded.data);
-        }, 180);
-      } catch {
-        setCamError('Chưa cấp quyền camera. Bạn vẫn có thể chọn ảnh mã QR từ thư viện máy.');
+      if (res.autoplayBlocked) {
+        setCamError('iOS đang tạm dừng khung ngắm QR. Chạm nút bên dưới để bật lại camera.');
+        return;
       }
-    })();
+      clearInterval(timerRef.current);
+      timerRef.current = setInterval(async () => {
+        const vid = videoRef.current;
+        if (!aliveRef.current || handledRef.current || !vid || vid.readyState < 2 || !vid.videoWidth) return;
+        const det = detectorRef.current;
+        if (det) {
+          try {
+            const codes = await det.detect(vid);
+            if (codes?.[0]?.rawValue) {
+              handleDecoded(codes[0].rawValue);
+              return;
+            }
+          } catch {
+            detectorRef.current = undefined;
+          }
+        }
+        const { cnv, ctx } = probeRef.current;
+        const w = Math.min(480, vid.videoWidth);
+        const h = Math.round((w * vid.videoHeight) / vid.videoWidth);
+        cnv.width = w;
+        cnv.height = h;
+        ctx.drawImage(vid, 0, 0, w, h);
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const decoded = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+        if (decoded?.data) handleDecoded(decoded.data);
+      }, 180);
+    } catch (err) {
+      if (err?.name === 'UnsupportedError') {
+        setCamError('Trình duyệt không hỗ trợ mở camera. Bạn có thể chọn ảnh mã QR từ thư viện máy.');
+      } else if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+        setCamError('Chưa cấp quyền camera. Bật quyền camera hoặc chọn ảnh mã QR từ thư viện máy.');
+      } else {
+        setCamError('Camera đang bận hoặc bị gián đoạn. Bấm nút bên dưới để bật lại camera quét QR.');
+      }
+    }
+  }, [handleDecoded]);
 
-    const stopStream = () => {
-      clearInterval(timer);
-      timer = 0;
-      stream?.getTracks().forEach((t) => t.stop());
-      stream = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
-    };
+  useEffect(() => {
+    aliveRef.current = true;
+    startScanner();
 
     const onVisibility = () => {
-      if (document.hidden) stopStream();
+      if (document.hidden) stopScanner();
+      else setTimeout(() => startScanner({ forceRestart: true }), 140);
     };
+    const onPageHide = () => stopScanner();
+    const onPageShow = () => {
+      if (!document.hidden) setTimeout(() => startScanner({ forceRestart: true }), 160);
+    };
+    const unsub = cameraManager.subscribe((evt) => {
+      if ((evt.type === 'track-ended' || evt.type === 'track-muted') && evt.owner === 'qr-scanner' && !document.hidden && aliveRef.current) {
+        setTimeout(() => {
+          if (aliveRef.current && !cameraManager.isHealthy('qr-scanner', videoRef.current)) {
+            startScanner({ forceRestart: true });
+          }
+        }, 450);
+      }
+    });
+
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', stopStream);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('pageshow', onPageShow);
 
     return () => {
-      alive = false;
+      aliveRef.current = false;
+      unsub();
       document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', stopStream);
-      stopStream();
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('pageshow', onPageShow);
+      stopScanner();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [startScanner, stopScanner]);
 
   const onPickImage = async (e) => {
     const file = e.target.files?.[0];
@@ -175,6 +211,9 @@ export function QrScannerSheet({ onClose }) {
           <div className="qr-scan-err">
             <Icon name="qrScan" />
             <p>{camError}</p>
+            <button type="button" className="btn btn-gold btn-sm" onClick={() => startScanner({ forceRestart: true })}>
+              <Icon name="refresh" /> Chạm để bật lại camera
+            </button>
           </div>
         ) : (
           <>

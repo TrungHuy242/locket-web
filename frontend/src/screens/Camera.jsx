@@ -5,6 +5,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from '../lib/icons.jsx';
+import { cameraManager } from '../lib/cameraManager.js';
 import { clock, downloadBlob, thumb, vibrate, wait } from '../lib/format.js';
 import { getSettings, setSetting, useSettings } from '../lib/settings.js';
 import { useSiteConfig } from '../lib/siteConfig.js';
@@ -63,6 +64,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [flashOn, setFlashOn] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [message, setMessage] = useState(null);       // { title, body, retry }
+  const [recoverNeeded, setRecoverNeeded] = useState(null); // null | { title, body }
   const [recording, setRecording] = useState(false);
   const [preview, setPreview] = useState(null);        // { image, video?, mirrorVideo, imageUrl, videoUrl, clip? }
   const [trimStart, setTrimStart] = useState(0);       // library clips: where the 10-second window begins
@@ -123,95 +125,207 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const mirrorRef = useRef(mirrored);
   mirrorRef.current = mirrored;
 
-  /* ------------------------------------------------ stream */
+  /* ------------------------------------------------ stream (via singleton cameraManager) */
+  const muteTimerRef = useRef(0);
+  const stallTimerRef = useRef(0);
+
   const stop = useCallback(() => {
+    clearTimeout(muteTimerRef.current);
+    clearTimeout(stallTimerRef.current);
     const c = cam.current;
-    c.stream?.getTracks().forEach((t) => t.stop());
     c.stream = null;
     c.track = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
+    c.caps = {};
+    cameraManager.release('camera');
+    if (videoRef.current && cameraManager.getOwner() !== 'qr-scanner') {
+      videoRef.current.srcObject = null;
+    }
   }, []);
 
   const applyZoom = useCallback((z) => {
     const c = cam.current;
-    if (c.caps.zoom && c.track) {
+    if (c.caps.zoom && c.track && c.track.readyState === 'live') {
       const value = Math.min(c.caps.zoom.max, Math.max(c.caps.zoom.min, c.caps.zoom.min * z));
       c.track.applyConstraints({ advanced: [{ zoom: value }] }).catch(() => {});
     }
   }, []);
 
-  const start = useCallback(async () => {
+  const start = useCallback(async ({ forceRestart = false, fromUserGesture = false } = {}) => {
     const c = cam.current;
-    if (c.starting) return c.starting;
-    c.starting = (async () => {
-      stop();
-      setMessage(null);
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setMessage({ title: 'Camera cần kết nối an toàn', body: 'Hãy mở trang qua https:// hoặc localhost. Bạn vẫn có thể chọn ảnh từ thư viện.' });
-        return;
+    clearTimeout(muteTimerRef.current);
+    clearTimeout(stallTimerRef.current);
+    if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return undefined;
+
+    setMessage(null);
+    setRecoverNeeded(null);
+    try {
+      const res = await cameraManager.acquire({
+        owner: 'camera',
+        videoEl: videoRef.current,
+        facingMode: c.facing,
+        width: 1920,
+        height: 1080,
+        forceRestart,
+      });
+      if (!res || res.aborted) return undefined;
+      if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) {
+        cameraManager.release('camera');
+        return undefined;
       }
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: c.facing }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        });
-      } catch (err) {
-        if (err.name === 'NotAllowedError' || err.name === 'SecurityError') {
-          setMessage({ title: 'Cho phép truy cập camera', body: 'Bật quyền camera cho trang này trong trình duyệt để chụp khoảnh khắc.', retry: true });
-        } else if (err.name === 'NotFoundError' || err.name === 'OverconstrainedError') {
-          setMessage({ title: 'Không tìm thấy camera', body: 'Bạn vẫn có thể chọn ảnh từ thư viện.' });
-        } else {
-          setMessage({ title: 'Không mở được camera', body: 'Camera có thể đang được ứng dụng khác sử dụng.', retry: true });
-        }
-        return;
-      }
-      if (!activeRef.current || previewRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
-      c.stream = stream;
-      const video = videoRef.current;
-      video.srcObject = stream;
-      await video.play().catch(() => {});
-      c.track = stream.getVideoTracks()[0];
-      c.caps = c.track.getCapabilities?.() || {};
-      const actual = c.track.getSettings?.().facingMode;
+
+      c.stream = res.stream;
+      c.track = res.track;
+      c.caps = res.caps || {};
+      const actual = c.track?.getSettings?.().facingMode;
       setMirrored(actual ? actual !== 'environment' : c.facing !== 'environment');
       applyZoom(zoomRef.current);
       setSwitching(false);
-    })();
-    try { await c.starting; } finally { c.starting = null; }
-    return undefined;
-  }, [applyZoom, stop]);
 
-  // Run the camera only while its page is on screen; release it shortly after leaving so the light goes off.
+      if (res.autoplayBlocked) {
+        setRecoverNeeded({
+          title: 'Trình duyệt đang tạm dừng camera',
+          body: 'iOS yêu cầu chạm nhẹ để tiếp tục phát khung ngắm trực tiếp.',
+        });
+        return undefined;
+      }
+
+      // Black-screen watchdog: if frames still aren't painting after 2.2s, auto-retry once or show tap-to-recover button
+      stallTimerRef.current = setTimeout(() => {
+        if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
+        const vid = videoRef.current;
+        const healthy = cameraManager.isHealthy('camera', vid);
+        if (!healthy) {
+          if (!fromUserGesture && !forceRestart) {
+            start({ forceRestart: true, fromUserGesture: false });
+          } else {
+            setRecoverNeeded({
+              title: 'Khung ngắm camera chưa lên hình',
+              body: 'Phần cứng camera trên thiết bị vừa bận hoặc bị tạm dừng. Chạm bên dưới để bật lại ngay.',
+            });
+          }
+        }
+      }, 2200);
+    } catch (err) {
+      c.stream = null;
+      c.track = null;
+      c.caps = {};
+      setSwitching(false);
+      if (err?.name === 'UnsupportedError') {
+        setMessage({ title: 'Camera cần kết nối an toàn', body: 'Hãy mở trang qua https:// hoặc localhost. Bạn vẫn có thể chọn ảnh từ thư viện.' });
+      } else if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') {
+        setMessage({ title: 'Cho phép truy cập camera', body: 'Bật quyền camera cho trang này trong trình duyệt để chụp khoảnh khắc.', retry: true });
+      } else if (err?.name === 'NotFoundError' || err?.name === 'OverconstrainedError') {
+        setMessage({ title: 'Không tìm thấy camera', body: 'Bạn vẫn có thể chọn ảnh từ thư viện.' });
+      } else {
+        setRecoverNeeded({
+          title: 'Camera đang bận hoặc bị gián đoạn',
+          body: 'Không thể khởi động camera lúc này. Chạm nút bên dưới để bật lại khung ngắm.',
+        });
+      }
+    }
+    return undefined;
+  }, [applyZoom]);
+
+  const ensureCameraReady = useCallback(async ({ forceRestart = false } = {}) => {
+    if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
+    // Do not steal hardware while another modal (like QR Scanner) actively owns it
+    const owner = cameraManager.getOwner();
+    if (owner && owner !== 'camera') return;
+
+    const vid = videoRef.current;
+    if (!forceRestart && cameraManager.isHealthy('camera', vid)) {
+      setRecoverNeeded(null);
+      return;
+    }
+
+    // If our stream is still live and merely paused (e.g. after closing a sheet on iOS), just resume play()
+    if (!forceRestart && owner === 'camera' && cameraManager.getTrack('camera')?.readyState === 'live') {
+      const resumed = await cameraManager.ensurePlaying('camera', vid);
+      if (resumed.ok && vid?.videoWidth) {
+        cam.current.stream = resumed.stream;
+        cam.current.track = resumed.track;
+        setRecoverNeeded(null);
+        return;
+      }
+    }
+    await start({ forceRestart: true });
+  }, [start]);
+
+  // Run camera while on screen; release immediately when opening preview/Photobooth editor or shortly after swiping to feed.
   useEffect(() => {
     const c = cam.current;
     clearTimeout(c.stopTimer);
     if (active && !preview && !editor) {
-      if (!c.stream) start();
+      ensureCameraReady();
     } else {
-      c.stopTimer = setTimeout(() => { if (!activeRef.current || previewRef.current || editorRef.current) stop(); }, active ? 0 : 1500);
+      c.stopTimer = setTimeout(() => {
+        if (!activeRef.current || previewRef.current || editorRef.current) stop();
+      }, (preview || editor) ? 0 : 1200);
     }
-  }, [active, preview, editor, start, stop]);
+  }, [active, preview, editor, ensureCameraReady, stop]);
 
+  // Auto-Recovery across iOS Safari visibilitychange, lock/unlock (pageshow), focus, modal close, and track ended/muted
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden) stop();
-      else if (activeRef.current && !previewRef.current && !editorRef.current && !cam.current.stream) start();
+      if (document.hidden) {
+        stop();
+      } else {
+        setTimeout(() => ensureCameraReady(), 120);
+      }
     };
     const onPageHide = () => stop();
     const onPageShow = () => {
-      if (!document.hidden && activeRef.current && !previewRef.current && !editorRef.current && !cam.current.stream) start();
+      if (!document.hidden) setTimeout(() => ensureCameraReady(), 140);
     };
+    const onFocus = () => {
+      if (!document.hidden) setTimeout(() => ensureCameraReady(), 160);
+    };
+    const onOverlayClosed = () => {
+      if (!document.hidden) setTimeout(() => ensureCameraReady(), 220);
+    };
+
+    const unsubCam = cameraManager.subscribe((evt) => {
+      if (evt.type === 'released' && evt.prevOwner && evt.prevOwner !== 'camera') {
+        // Another tool (e.g. QR Scanner) just released hardware -> recover main camera if visible
+        setTimeout(() => ensureCameraReady(), 60);
+      } else if (evt.type === 'track-ended' && evt.owner === 'camera') {
+        cam.current.stream = null;
+        cam.current.track = null;
+        if (!document.hidden && activeRef.current && !previewRef.current && !editorRef.current) {
+          setTimeout(() => ensureCameraReady({ forceRestart: true }), 220);
+        }
+      } else if (evt.type === 'track-muted' && evt.owner === 'camera') {
+        clearTimeout(muteTimerRef.current);
+        muteTimerRef.current = setTimeout(() => {
+          if (!document.hidden && activeRef.current && !previewRef.current && !editorRef.current) {
+            if (!cameraManager.isHealthy('camera', videoRef.current)) {
+              ensureCameraReady({ forceRestart: true });
+            }
+          }
+        }, 750);
+      } else if (evt.type === 'track-unmuted' && evt.owner === 'camera') {
+        clearTimeout(muteTimerRef.current);
+        setRecoverNeeded(null);
+      }
+    });
+
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('locket:overlay-closed', onOverlayClosed);
     return () => {
+      unsubCam();
+      clearTimeout(muteTimerRef.current);
+      clearTimeout(stallTimerRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('locket:overlay-closed', onOverlayClosed);
       stop();
     };
-  }, [start, stop]);
+  }, [ensureCameraReady, stop]);
 
   const flip = useCallback(async () => {
     setSpin((n) => n + 1);
@@ -224,8 +338,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     localStorage.setItem('locket.facing', c.facing);
     setZoom(1);
     setSwitching(true);
-    await wait(160);
-    await start();
+    await start({ forceRestart: true, fromUserGesture: true });
   }, [start]);
 
   const digitalZoom = () => (cam.current.caps.zoom ? 1 : zoomRef.current);
@@ -619,7 +732,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         c.facing = c.facing === 'user' ? 'environment' : 'user';
         localStorage.setItem('locket.facing', c.facing);
         setSwitching(true);
-        await start();
+        await start({ forceRestart: true, fromUserGesture: true });
       }
       for (let n = 2; n > 0; n -= 1) {
         setDualBusy({ step: 2, count: n, label: hasTwoCams ? 'Đang chuyển camera phụ…' : 'Đổi góc cho ảnh phụ…' });
@@ -734,10 +847,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const toggleMicSetting = async () => {
     const next = !settings.recordAudio;
     if (next) {
-      try {
-        const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mic.getTracks().forEach((t) => t.stop());
-      } catch {
+      const ok = await cameraManager.requestMicPermissionOnce();
+      if (!ok) {
         ui.warning('Trình duyệt chưa cấp quyền micro');
         return;
       }
@@ -846,13 +957,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     const out = useCanvasRec ? canvas.captureStream(30) : new MediaStream(c.stream.getVideoTracks());
     let mic = null;
     if (getSettings().recordAudio) {
-      try {
-        mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mic.getAudioTracks().forEach((t) => out.addTrack(t));
-      } catch { /* record silently */ }
+      mic = await cameraManager.acquireMicStream();
+      mic?.getAudioTracks().forEach((t) => out.addTrack(t));
     }
-    if (!c.stream) {
-      mic?.getTracks().forEach((t) => t.stop());
+    if (!c.stream || c.track?.readyState !== 'live') {
+      cameraManager.releaseMicStream(mic);
       if (useCanvasRec) out.getTracks().forEach((t) => t.stop());
       return false;
     }
@@ -861,7 +970,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     try {
       recorder = new MediaRecorder(out, { mimeType: mime, videoBitsPerSecond: VIDEO_BITRATE });
     } catch {
-      mic?.getTracks().forEach((t) => t.stop());
+      cameraManager.releaseMicStream(mic);
+      if (useCanvasRec) out.getTracks().forEach((t) => t.stop());
       ui.error('Không khởi động được trình quay video');
       return false;
     }
@@ -884,7 +994,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       recorder.onstop = () => {
         clearInterval(timer);
         if (torch) c.track?.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
-        mic?.getTracks().forEach((t) => t.stop());
+        cameraManager.releaseMicStream(mic);
         if (useCanvasRec) out.getTracks().forEach((t) => t.stop());   // never stop the camera's own track
         resolve({
           video: new Blob(chunks, { type: mime.split(';')[0] }), image: still, ms: performance.now() - startedAt,
@@ -1184,6 +1294,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           playsInline
           muted
           autoPlay
+          onPlaying={() => setRecoverNeeded(null)}
         />
         {!preview && settings.filmDateStamp ? (
           <span className="vf-date-stamp" aria-hidden="true">{formatQuartzDate()}</span>
@@ -1238,7 +1349,30 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         {message && !preview && !aiBusy ? (
           <div className="vf-msg">
             <b>{message.title}</b><span>{message.body}</span>
-            {message.retry ? <button type="button" className="btn btn-dark btn-sm" onClick={() => start()}>Thử lại</button> : null}
+            {message.retry ? (
+              <button type="button" className="btn btn-gold btn-sm" onClick={() => start({ forceRestart: true, fromUserGesture: true })}>
+                Chạm để bật lại camera
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+        {recoverNeeded && !message && !preview && !aiBusy ? (
+          <div
+            className="vf-recover-overlay"
+            role="alert"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <span className="vf-recover-ic"><Icon name="camera" /></span>
+            <b>{recoverNeeded.title}</b>
+            <p>{recoverNeeded.body}</p>
+            <button
+              type="button"
+              className="btn btn-gold btn-sm vf-recover-btn pressable"
+              onClick={() => start({ forceRestart: true, fromUserGesture: true })}
+            >
+              <Icon name="refresh" /> Chạm để bật lại camera
+            </button>
           </div>
         ) : null}
         <div ref={flashRef} className="flash-overlay" />
@@ -1380,7 +1514,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
 
       <CreativeToolsSheet
         open={toolsOpen && !preview}
-        onClose={() => setToolsOpen(false)}
+        onClose={() => { setToolsOpen(false); setTimeout(() => ensureCameraReady(), 80); }}
         mode={mode}
         dualCam={dualCam}
         boothEnabled={boothEnabled}

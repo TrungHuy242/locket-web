@@ -392,6 +392,38 @@
 .vf-ai-shimmer b { font-size: 17px; font-weight: 900; }
 .vf-ai-shimmer small { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, .72); }
 
+/* iOS Camera Auto-Recovery Fallback Overlay (prevents silent black viewfinder) */
+.vf-recover-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: rgba(14, 14, 18, 0.82);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  text-align: center;
+  color: #fff;
+}
+.vf-recover-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 18px;
+  background: rgba(255, 198, 41, 0.16);
+  border: 1px solid rgba(255, 198, 41, 0.4);
+  color: #ffc629;
+  display: grid;
+  place-items: center;
+}
+.vf-recover-ic svg { width: 26px; height: 26px; }
+.vf-recover-overlay b { font-size: 16.5px; font-weight: 900; }
+.vf-recover-overlay p { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.72); max-width: 260px; line-height: 1.42; }
+.vf-recover-btn { margin-top: 4px; }
+
 /* Background Scroll Lock while Bottom Sheet is open (prevents body & vertical Locket pager scroll) */
 html.sheet-scroll-lock,
 body.sheet-scroll-lock {

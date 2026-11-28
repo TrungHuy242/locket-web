@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
 import { ago, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
+import { cameraManager } from '../lib/cameraManager.js';
 import { openIosInstallGuide } from '../components/AppStatus.jsx';
 import { applyUpdate, checkForUpdate, isIOS, isIOSSafari, promptInstall, pwaStore } from '../lib/pwa.js';
 import { setSetting, useSettings } from '../lib/settings.js';
@@ -411,10 +412,8 @@ export function Settings({ view, onSignOut }) {
 
   const change = async (key, value) => {
     if (key === 'recordAudio' && value) {
-      try {
-        const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mic.getTracks().forEach((t) => t.stop());
-      } catch {
+      const ok = await cameraManager.requestMicPermissionOnce();
+      if (!ok) {
         ui.warning('Trình duyệt chưa cho phép dùng micro');
         return;
       }

@@ -23,6 +23,9 @@ function add(item) {
     if (!current || current.closing) return;
     overlayStore.set((s) => ({ items: s.items.map((x) => (x.id === id ? { ...x, closing: true } : x)) }));
     resolve(value);
+    if (current.kind !== 'toast') {
+      window.dispatchEvent(new CustomEvent('locket:overlay-closed', { detail: { kind: current.kind, id } }));
+    }
     setTimeout(() => overlayStore.set((s) => ({ items: s.items.filter((x) => x.id !== id) })), OUT_MS);
   };
   overlayStore.set((s) => ({ items: [...s.items, entry] }));
