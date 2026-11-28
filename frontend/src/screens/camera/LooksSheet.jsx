@@ -1,11 +1,11 @@
-// Camera "Diện mạo" Bottom Sheet (matching iOS Locket Looks drawer) + "✦ Tạo diện mạo" Custom Studio
-// + Interactive Live Viewfinder Look Overlay (supports Face Tracking + touch/mouse drag, scale & rotate).
+// Camera "Diện mạo" Bottom Sheet (matching iOS Locket Looks drawer 1647) +
+// Real AI Gemini ("Nano Banana") Locket Looks transformation + Live 3D Studio AR Sticker Overlay!
 import { useMemo, useRef, useState } from 'react';
 import {
   BUILTIN_LOOKS,
   LOOK_CATEGORIES,
-  createCustomLookFromEmoji,
   createCustomLookFromFile,
+  createCustomLookFromText,
   deleteCustomLook,
   getLookThumbUrl,
   loadCustomLooks,
@@ -13,25 +13,44 @@ import {
 } from '../../lib/cameraLooks.js';
 import { vibrate } from '../../lib/format.js';
 import { Icon } from '../../lib/icons.jsx';
+import { useSiteConfig } from '../../lib/siteConfig.js';
 import { ui } from '../../ui/overlays.jsx';
 
 const ANCHOR_OPTIONS = [
   ['crown', 'Đầu / Tóc / Mũ'],
   ['eyes', 'Mắt / Kính'],
-  ['cheeks', 'Má / Dễ thương'],
+  ['cheeks', 'Má / Trang điểm'],
   ['mouth', 'Miệng / Môi'],
   ['chin', 'Cằm / Râu'],
   ['free', 'Tự do giữa khung'],
 ];
 
-function CreateLookModal({ onCreated, onClose }) {
-  const [tab, setTab] = useState('photo'); // photo | emoji
+const AI_QUICK_IDEAS = [
+  'Đội mũ cao bồi miền Tây cực ngầu',
+  'Tóc hồng pastel anime dễ thương',
+  'Kính râm ngôi sao nhạc rock thập niên 90',
+  'Đội vương miện công chúa pha lê lấp lánh',
+  'Mặc đồ phi hành gia ngoài vũ trụ',
+];
+
+function CreateLookModal({ aiAvailable, onRunAiPrompt, onCreated, onClose }) {
+  const [tab, setTab] = useState(aiAvailable ? 'ai' : 'photo'); // ai | photo | text
+  const [aiPrompt, setAiPrompt] = useState('');
   const [name, setName] = useState('');
   const [anchor, setAnchor] = useState('crown');
   const [removeBg, setRemoveBg] = useState(true);
-  const [emojiText, setEmojiText] = useState('👑');
+  const [badgeText, setBadgeText] = useState('LOCKET');
   const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
+
+  const submitAi = (e) => {
+    e.preventDefault();
+    const p = aiPrompt.trim();
+    if (!p) return;
+    vibrate(14);
+    onClose?.();
+    onRunAiPrompt?.({ prompt: p, label: p });
+  };
 
   const handleFile = async (e) => {
     const file = e.target.files?.[0];
@@ -55,11 +74,11 @@ function CreateLookModal({ onCreated, onClose }) {
     }
   };
 
-  const handleEmoji = (e) => {
+  const handleText = (e) => {
     e.preventDefault();
-    if (!emojiText.trim()) return;
-    const created = createCustomLookFromEmoji(emojiText.trim(), {
-      name: name.trim() || emojiText.trim(),
+    if (!badgeText.trim()) return;
+    const created = createCustomLookFromText(badgeText.trim(), {
+      name: name.trim() || badgeText.trim(),
       anchor,
     });
     vibrate(14);
@@ -71,54 +90,89 @@ function CreateLookModal({ onCreated, onClose }) {
   return (
     <div className="gold-sheet create-look-sheet">
       <div className="gold-sheet-head">
-        <h2>✦ Tạo diện mạo</h2>
-        <p>Tự tạo sticker cắt viền trắng bám theo khuôn mặt từ ảnh riêng hoặc chữ/emoji</p>
+        <h2>Tạo diện mạo</h2>
+        <p>
+          {aiAvailable
+            ? 'Biến hóa ảnh chân dung bằng AI Gemini Nano Banana hoặc tự tạo sticker cắt viền bám khuôn mặt'
+            : 'Tự tạo sticker cắt viền trắng bám theo khuôn mặt từ ảnh riêng hoặc chữ nghệ thuật'}
+        </p>
       </div>
 
       <div className="segmented" style={{ marginBottom: 14 }}>
-        <button type="button" className={tab === 'photo' ? 'on' : ''} onClick={() => setTab('photo')}>Từ ảnh trong máy</button>
-        <button type="button" className={tab === 'emoji' ? 'on' : ''} onClick={() => setTab('emoji')}>Từ Emoji / Chữ</button>
+        {aiAvailable ? (
+          <button type="button" className={tab === 'ai' ? 'on' : ''} onClick={() => setTab('ai')}>AI Biến hóa</button>
+        ) : null}
+        <button type="button" className={tab === 'photo' ? 'on' : ''} onClick={() => setTab('photo')}>Từ ảnh máy</button>
+        <button type="button" className={tab === 'text' ? 'on' : ''} onClick={() => setTab('text')}>Chữ nổi</button>
       </div>
 
-      <div className="fb-form">
-        <label className="fb-field">
-          <span>Tên diện mạo</span>
-          <input type="text" maxLength={28} placeholder="Ví dụ: Nón lá, Mèo ngầu…" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
+      {tab === 'ai' && aiAvailable ? (
+        <form onSubmit={submitAi} className="fb-form">
+          <label className="fb-field">
+            <span>Mô tả diện mạo bạn muốn AI biến hóa</span>
+            <textarea
+              rows={3}
+              maxLength={240}
+              required
+              placeholder="Ví dụ: Cho mình đội mũ len tai thỏ trắng và má hồng lấp lánh…"
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+            />
+          </label>
+          <div className="ai-idea-chips">
+            {AI_QUICK_IDEAS.map((idea) => (
+              <button key={idea} type="button" className="ai-idea-chip pressable" onClick={() => setAiPrompt(idea)}>
+                {idea}
+              </button>
+            ))}
+          </div>
+          <button type="submit" className="btn btn-gold-cta" disabled={aiPrompt.trim().length < 2}>
+            <Icon name="sparkles" /> Chụp & Biến hóa bằng AI
+          </button>
+        </form>
+      ) : (
+        <div className="fb-form">
+          <label className="fb-field">
+            <span>Tên diện mạo</span>
+            <input type="text" maxLength={28} placeholder="Ví dụ: Nón lá, Mèo ngầu…" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
 
-        <label className="fb-field">
-          <span>Vị trí bám trên khuôn mặt</span>
-          <select value={anchor} onChange={(e) => setAnchor(e.target.value)} className="look-select">
-            {ANCHOR_OPTIONS.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
-          </select>
-        </label>
+          <label className="fb-field">
+            <span>Vị trí bám trên khuôn mặt</span>
+            <select value={anchor} onChange={(e) => setAnchor(e.target.value)} className="look-select">
+              {ANCHOR_OPTIONS.map(([val, label]) => <option key={val} value={val}>{label}</option>)}
+            </select>
+          </label>
 
-        {tab === 'photo' ? (
-          <>
-            <label className="look-check-row">
-              <input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} />
-              <span>Tự động tách nền đồng màu & bo viền trắng sticker</span>
-            </label>
-            <button type="button" className="btn btn-gold-cta" disabled={busy} onClick={() => fileRef.current?.click()}>
-              {busy ? 'Đang cắt viền diện mạo…' : '🖼️ Chọn ảnh để tạo diện mạo'}
-            </button>
-            <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleFile} />
-          </>
-        ) : (
-          <form onSubmit={handleEmoji} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <label className="fb-field">
-              <span>Nhập Emoji hoặc chữ ngắn (tối đa 8 ký tự)</span>
-              <input type="text" maxLength={8} value={emojiText} onChange={(e) => setEmojiText(e.target.value)} />
-            </label>
-            <button type="submit" className="btn btn-gold-cta">✦ Tạo sticker ngay</button>
-          </form>
-        )}
-      </div>
+          {tab === 'photo' ? (
+            <>
+              <label className="look-check-row">
+                <input type="checkbox" checked={removeBg} onChange={(e) => setRemoveBg(e.target.checked)} />
+                <span>Tự động tách nền đồng màu & bo viền trắng sticker</span>
+              </label>
+              <button type="button" className="btn btn-gold-cta" disabled={busy} onClick={() => fileRef.current?.click()}>
+                <Icon name="gallery" /> {busy ? 'Đang cắt viền diện mạo…' : 'Chọn ảnh để tạo diện mạo'}
+              </button>
+              <input ref={fileRef} type="file" accept="image/*" hidden onChange={handleFile} />
+            </>
+          ) : (
+            <form onSubmit={handleText} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <label className="fb-field">
+                <span>Nhập chữ ngắn (tối đa 10 ký tự)</span>
+                <input type="text" maxLength={10} value={badgeText} onChange={(e) => setBadgeText(e.target.value)} />
+              </label>
+              <button type="submit" className="btn btn-gold-cta">Tạo sticker ngay</button>
+            </form>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
-export function LooksSheet({ activeLook, onSelect, onClose }) {
+export function LooksSheet({ activeLook, onSelect, onApplyAiLook, onClose }) {
+  const aiAvailable = useSiteConfig((s) => !!s.aiLooksEnabled);
+  const [mode, setMode] = useState(() => (aiAvailable && onApplyAiLook ? 'ai' : 'ar')); // ai | ar
   const [customs, setCustoms] = useState(() => loadCustomLooks());
 
   const grouped = useMemo(() => {
@@ -135,6 +189,11 @@ export function LooksSheet({ activeLook, onSelect, onClose }) {
   const openCreator = () => {
     const ctl = ui.sheet(() => (
       <CreateLookModal
+        aiAvailable={aiAvailable && !!onApplyAiLook}
+        onRunAiPrompt={({ prompt, label }) => {
+          onClose?.();
+          onApplyAiLook?.({ prompt, label });
+        }}
         onCreated={(item) => {
           setCustoms(loadCustomLooks());
           onSelect?.(item);
@@ -142,7 +201,7 @@ export function LooksSheet({ activeLook, onSelect, onClose }) {
         }}
         onClose={() => ctl.close()}
       />
-    ));
+    ), { className: 'sheet-dark-elevated' });
   };
 
   const removeCustom = (e, item) => {
@@ -153,16 +212,46 @@ export function LooksSheet({ activeLook, onSelect, onClose }) {
     ui.info(`Đã xóa "${item.name}"`, 1200);
   };
 
+  const handlePickTile = (item, isCustom) => {
+    vibrate(10);
+    if (mode === 'ai' && aiAvailable && onApplyAiLook && !isCustom) {
+      onClose?.();
+      onApplyAiLook({ lookId: item.id, prompt: item.name, label: item.name, fallbackLook: item });
+      return;
+    }
+    const on = activeLook?.id === item.id;
+    onSelect?.(on ? null : item);
+    onClose?.();
+  };
+
   return (
     <div className="looks-drawer">
       <div className="looks-drawer-head">
         <h3>Diện mạo</h3>
         {activeLook ? (
-          <button type="button" className="looks-clear-btn" onClick={() => { onSelect?.(null); onClose?.(); }}>
+          <button type="button" className="looks-clear-btn pressable" onClick={() => { onSelect?.(null); onClose?.(); }}>
             Gỡ diện mạo
           </button>
         ) : null}
       </div>
+
+      {aiAvailable && onApplyAiLook ? (
+        <div className="looks-mode-bar">
+          <div className="segmented">
+            <button type="button" className={mode === 'ai' ? 'on' : ''} onClick={() => setMode('ai')}>
+              AI Locket Looks
+            </button>
+            <button type="button" className={mode === 'ar' ? 'on' : ''} onClick={() => setMode('ar')}>
+              Sticker trực tiếp
+            </button>
+          </div>
+          <small className="looks-mode-hint">
+            {mode === 'ai'
+              ? 'Chạm một diện mạo để AI Gemini biến hóa thẳng lên ảnh chân dung của bạn'
+              : 'Gắn đạo cụ 3D bám theo chuyển động khuôn mặt khi chụp & quay video'}
+          </small>
+        </div>
+      ) : null}
 
       <div className="looks-scroll">
         {grouped.map((group) => (
@@ -171,20 +260,20 @@ export function LooksSheet({ activeLook, onSelect, onClose }) {
             <div className="looks-row">
               {group.items.map((item) => {
                 const on = activeLook?.id === item.id;
+                const isCustom = group.id === 'custom';
                 return (
                   <button
                     key={item.id}
                     type="button"
                     className={`look-tile pressable ${on ? 'on' : ''}`}
-                    onClick={() => {
-                      vibrate(10);
-                      onSelect?.(on ? null : item);
-                      onClose?.();
-                    }}
+                    onClick={() => handlePickTile(item, isCustom)}
                   >
                     <span className="look-art">
                       <img src={getLookThumbUrl(item)} alt={item.name} loading="lazy" />
-                      {group.id === 'custom' ? (
+                      {mode === 'ai' && aiAvailable && !isCustom ? (
+                        <span className="look-ai-dot" aria-hidden="true">AI</span>
+                      ) : null}
+                      {isCustom ? (
                         <i
                           role="button"
                           tabIndex={0}
@@ -208,22 +297,28 @@ export function LooksSheet({ activeLook, onSelect, onClose }) {
 
       <div className="looks-cta-wrap">
         <button type="button" className="looks-create-cta pressable" onClick={openCreator}>
-          <span>✦</span> Tạo diện mạo
+          <Icon name="sparkles" /> Tạo diện mạo
         </button>
       </div>
     </div>
   );
 }
 
-export function openLooksSheet({ activeLook, onSelect }) {
-  const ctl = ui.sheet(() => (
-    <LooksSheet activeLook={activeLook} onSelect={onSelect} onClose={() => ctl.close()} />
-  ));
+export function openLooksSheet({ activeLook, onSelect, onApplyAiLook }) {
+  const ctl = ui.sheet(
+    () => (
+      <LooksSheet
+        activeLook={activeLook}
+        onSelect={onSelect}
+        onApplyAiLook={onApplyAiLook}
+        onClose={() => ctl.close()}
+      />
+    ),
+    { className: 'sheet-dark-elevated' },
+  );
   return ctl;
 }
 
-// Live interactive overlay rendered inside .viewfinder when a Look is active.
-// Tracks `faceBox` automatically AND lets the user drag, resize, or rotate with touch/mouse!
 export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear }) {
   const wrapRef = useRef(null);
   const dragRef = useRef(null);
@@ -322,7 +417,7 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
         onPointerMove={onMove}
         onPointerUp={onUp}
       >
-        ↻
+        <Icon name="rotate" />
       </span>
     </div>
   );

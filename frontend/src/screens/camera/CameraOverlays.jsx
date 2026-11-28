@@ -84,11 +84,8 @@ export function PreviewLayers({
   shotVideoRef,
   soundOn,
   trimStart,
-  previewTrayOpen,
-  canFilterPreview,
   canEditBooth,
   onEditBooth,
-  onTogglePreviewTray,
   onShotTime,
   onToggleSound,
   onTrim,
@@ -113,16 +110,9 @@ export function PreviewLayers({
             <button type="button" className="vf-btn sound" aria-label={soundOn ? 'Tắt tiếng' : 'Bật tiếng'} onClick={onToggleSound}><Icon name={soundOn ? 'sound' : 'mute'} /></button>
           ) : null}
         </div>
-      ) : (canFilterPreview || canEditBooth) ? (
+      ) : canEditBooth ? (
         <div className="shot-tools" data-when="preview">
-          {canEditBooth ? (
-            <button type="button" className="shot-edit-booth" onClick={onEditBooth}><Icon name="pencil" /><span>Sửa khung</span></button>
-          ) : <span />}
-          {canFilterPreview ? (
-            <button type="button" className={`vf-btn sound ${previewTrayOpen ? 'on' : ''}`} aria-label="Bộ lọc ảnh" title="Đổi bộ lọc" onClick={onTogglePreviewTray}>
-              <Icon name="filters" />
-            </button>
-          ) : <span />}
+          <button type="button" className="shot-edit-booth" onClick={onEditBooth}><Icon name="pencil" /><span>Sửa khung</span></button>
         </div>
       ) : null}
       {preview.library && preview.duration > CLIP_S + 0.05 ? (

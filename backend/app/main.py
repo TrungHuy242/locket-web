@@ -321,7 +321,12 @@ def get_session(request: Request, response: Response):
     if uid:
         admin_store.touch_user(uid, user_info=user, email=email)
     enriched = dict(user or {})
-    enriched["gold"] = admin_store.gold_info(uid, email, is_admin=is_adm)
+    gold = admin_store.gold_info(uid, email, is_admin=is_adm, native_badge=enriched.get("badge"))
+    enriched["gold"] = gold
+    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email, is_admin=is_adm, native_badge=enriched.get("badge"))
+    enriched["badge"] = pub_badge
+    if pub_badge == "locket_gold" and pub_since:
+        enriched["goldSince"] = pub_since
     out = {"authenticated": True, "user": enriched}
     if is_adm:
         out["isAdmin"] = True
@@ -363,7 +368,12 @@ def login(body: LoginBody, request: Request, response: Response):
     client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "")
     admin_store.record_login(user, email=email_clean, ip=client_ip, invited=used_invite)
     enriched = dict(user or {})
-    enriched["gold"] = admin_store.gold_info(uid, email_clean, is_admin=is_adm)
+    gold = admin_store.gold_info(uid, email_clean, is_admin=is_adm, native_badge=enriched.get("badge"))
+    enriched["gold"] = gold
+    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email_clean, is_admin=is_adm, native_badge=enriched.get("badge"))
+    enriched["badge"] = pub_badge
+    if pub_badge == "locket_gold" and pub_since:
+        enriched["goldSince"] = pub_since
     out = {"authenticated": True, "user": enriched}
     if is_adm:
         out["isAdmin"] = True
@@ -393,6 +403,10 @@ class PasswordBody(BaseModel):
     newPassword: str = Field(min_length=6, max_length=128)
 
 
+class EmailBody(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
 class ToggleBody(BaseModel):
     enabled: bool
 
@@ -414,8 +428,27 @@ def _enrich_me(user: dict, request: Request, provider: Provider) -> dict:
     email = email or str((user or {}).get("email") or "")
     is_adm = _is_caller_admin(request, provider)
     out = dict(user or {})
-    out["gold"] = admin_store.gold_info(uid, email, is_admin=is_adm)
+    out["gold"] = admin_store.gold_info(uid, email, is_admin=is_adm, native_badge=out.get("badge"))
+    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email, is_admin=is_adm, native_badge=out.get("badge"))
+    out["badge"] = pub_badge
+    if pub_badge == "locket_gold" and pub_since:
+        out["goldSince"] = pub_since
     return out
+
+
+def _with_public_badges(obj):
+    """Return a copy of payload with every nested user/peer dict enriched with public Locket Gold badge."""
+    if isinstance(obj, list):
+        return [_with_public_badges(item) for item in obj]
+    if isinstance(obj, dict):
+        if "uid" in obj and ("name" in obj or "firstName" in obj or "username" in obj or "avatar" in obj):
+            enriched = admin_store.enrich_user_public(obj)
+            for k, v in list(enriched.items()):
+                if isinstance(v, (dict, list)):
+                    enriched[k] = _with_public_badges(v)
+            return enriched
+        return {k: _with_public_badges(v) if isinstance(v, (dict, list)) else v for k, v in obj.items()}
+    return obj
 
 
 @app.get("/api/me")
@@ -439,6 +472,42 @@ def update_birthdate(body: BirthdateBody, request: Request, p: Provider = Depend
     if dt.year < 1905 or dt > today:
         raise HTTPException(status_code=422, detail="Năm sinh không hợp lệ.")
     return _enrich_me(p.update_birthdate(raw), request, p)
+
+
+@app.patch("/api/me/email")
+def update_email(body: EmailBody, request: Request, p: Provider = Depends(current)):
+    clean = body.email.strip()
+    if "@" not in clean or "." not in clean.split("@")[-1]:
+        raise HTTPException(status_code=422, detail="Địa chỉ email không hợp lệ.")
+    return _enrich_me(p.update_email(clean), request, p)
+
+
+@app.post("/api/me/badge")
+def update_gold_badge(body: ToggleBody, request: Request, p: Provider = Depends(current)):
+    me_info = _enrich_me(p.me(), request, p)
+    if not (me_info.get("gold") or {}).get("active"):
+        raise HTTPException(status_code=403, detail="Cần quyền Locket Gold VIP để bật huy hiệu này.")
+    uid, email = provider_identity(p)
+    uid = uid or str(me_info.get("uid") or "")
+    email = email or str(me_info.get("email") or "")
+    admin_store.set_gold_badge_visible(uid, body.enabled, email=email)
+    res = p.update_badge("locket_gold" if body.enabled else None)
+    return {
+        "ok": True,
+        "badge": "locket_gold" if body.enabled else None,
+        "badgeVisible": bool(body.enabled),
+        "syncedUpstream": bool((res or {}).get("syncedUpstream")),
+    }
+
+
+@app.get("/api/rollcall")
+def get_rollcall(p: Provider = Depends(current)):
+    return _with_public_badges({"posts": p.rollcall()})
+
+
+@app.get("/api/filters")
+def get_server_filters(p: Provider = Depends(current)):
+    return {"filters": p.server_filters()}
 
 
 @app.post("/api/me/password")
@@ -509,7 +578,7 @@ def feed(
     p: Provider = Depends(current),
 ):
     """One page of the moment history, newest first. `before` is the cursor returned by the previous page."""
-    return p.feed(before=before, limit=limit, refresh=refresh)
+    return _with_public_badges(p.feed(before=before, limit=limit, refresh=refresh))
 
 
 @app.get("/api/memories")
@@ -525,8 +594,8 @@ def memories(
     p: Provider = Depends(current),
 ):
     """The whole synced history, newest first, filtered by type / author / period / text, with facet counts."""
-    return p.memories(before=before, limit=limit, kind=kind, author=author or None, q=q.strip(),
-                      year=year, month=month if year else None, tz_minutes=tz)
+    return _with_public_badges(p.memories(before=before, limit=limit, kind=kind, author=author or None, q=q.strip(),
+                                          year=year, month=month if year else None, tz_minutes=tz))
 
 
 class ExportBody(BaseModel):
@@ -675,7 +744,7 @@ def post_moment(
         admin_store.record_event(uid, "video" if video_path is not None else "photo")
         if from_booth:
             admin_store.record_event(uid, "photobooth")
-        return result
+        return _with_public_badges(result)
     finally:
         if video_path is not None:
             try:
@@ -703,17 +772,17 @@ def view(moment_id: str, p: Provider = Depends(current)):
 
 @app.get("/api/moments/{moment_id}")
 def moment(moment_id: str, p: Provider = Depends(current)):
-    return p.moment(moment_id)
+    return _with_public_badges(p.moment(moment_id))
 
 
 @app.get("/api/moments/{moment_id}/activity")
 def activity(moment_id: str, p: Provider = Depends(current)):
-    return p.activity(moment_id)
+    return _with_public_badges(p.activity(moment_id))
 
 
 @app.get("/api/moments/{moment_id}/comments")
 def comments(moment_id: str, p: Provider = Depends(current)):
-    return p.comments(moment_id)
+    return _with_public_badges(p.comments(moment_id))
 
 
 class CommentBody(BaseModel):
@@ -726,7 +795,7 @@ def add_comment(moment_id: str, body: CommentBody, p: Provider = Depends(current
     text = body.text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="Bình luận trống.")
-    return p.add_comment(moment_id, text, body.to)
+    return _with_public_badges(p.add_comment(moment_id, text, body.to))
 
 
 # --------------------------------------------------------------------------- friends
@@ -736,7 +805,7 @@ class UidBody(BaseModel):
 
 @app.get("/api/friends")
 def friends(p: Provider = Depends(current)):
-    return p.friends()
+    return _with_public_badges(p.friends())
 
 
 @app.get("/api/friends/lookup")
@@ -747,7 +816,7 @@ def lookup(username: str = Query(min_length=1, max_length=64), p: Provider = Dep
     user = p.lookup(cleaned)
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng này.")
-    return user
+    return _with_public_badges(user)
 
 
 @app.post("/api/friends/requests")
@@ -796,7 +865,7 @@ def cancel(uid: str, p: Provider = Depends(current)):
 def friend_profile(uid: str, p: Provider = Depends(current)):
     if not uid.isalnum() or len(uid) > 64:
         raise HTTPException(status_code=422, detail="Mã người dùng không hợp lệ.")
-    return p.friend_profile(uid)
+    return _with_public_badges(p.friend_profile(uid))
 
 
 # --------------------------------------------------------------------------- chat
@@ -822,7 +891,7 @@ class NotifReadBody(BaseModel):
 @app.get("/api/notifications")
 def notifications_list(refresh: bool = False, p: Provider = Depends(current)):
     """Notifications assembled from real Locket events (Locket has no inbox API of its own)."""
-    return p.notifications(refresh=refresh)
+    return _with_public_badges(p.notifications(refresh=refresh))
 
 
 @app.post("/api/notifications/read")
@@ -833,7 +902,7 @@ def notifications_read(body: NotifReadBody, p: Provider = Depends(current)):
 @app.get("/api/conversations")
 def conversations(request: Request, p: Provider = Depends(current)):
     _require_feature(request, p, "chat", "Tin nhắn")
-    return {"conversations": p.conversations()}
+    return _with_public_badges({"conversations": p.conversations()})
 
 
 @app.get("/api/chats/{peer_uid}")
@@ -1129,6 +1198,44 @@ async def lookup_places(
 @app.get("/api/sync/status")
 def sync_status(p: Provider = Depends(current)):
     return state_sync.status()
+
+
+@app.post("/api/tools/ai-look")
+async def ai_look_transform(
+    request: Request,
+    image: UploadFile = File(...),
+    prompt: str = Form(""),
+    lookId: str = Form(""),
+    look_id: str = Form(""),
+    p: Provider = Depends(current),
+):
+    """Transform a selfie using Gemini Image ('Nano Banana') powering Locket Looks."""
+    _require_feature(request, p, "cameraLooks", "Diện mạo Locket Looks")
+    api_key, _ = admin_store.get_gemini_key()
+    model = admin_store.get_gemini_model()
+    raw_bytes = await run_in_threadpool(_read_upload, image, config.MAX_IMAGE_BYTES)
+    resolved_look_id = (lookId or look_id).strip()[:64]
+    try:
+        out_bytes = await tools.generate_ai_look(
+            raw_bytes,
+            prompt=prompt.strip()[:400],
+            api_key=api_key,
+            model=model,
+            look_id=resolved_look_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        log.warning("AI Look generation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc) or "Không tạo được diện mạo AI lúc này.") from exc
+
+    uid, _ = provider_identity(p)
+    admin_store.record_event(uid, "weather")
+    return Response(out_bytes, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/sync/now")

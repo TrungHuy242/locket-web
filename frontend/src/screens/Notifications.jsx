@@ -4,7 +4,7 @@
 // conversation or profile it is about.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { ago, fullDate, isDesktop, thumb } from '../lib/format.js';
 import { appStore, loadNotifications, markNotificationsRead, useApp } from '../store.js';
@@ -14,10 +14,12 @@ import { MemoryViewer } from '../components/MemoryViewer.jsx';
 import { openComments } from './Interactions.jsx';
 import { friendActions } from './Friends.jsx';
 import { Button, SkeletonList, StateView } from '../ui/kit.jsx';
+import { useSiteConfig } from '../lib/siteConfig.js';
 
 const POLL_MS = 30000;
 const FILTERS = [
   { key: 'all', label: 'Tất cả' },
+  { key: 'rollcall', label: 'Rollcall tuần' },
   { key: 'reactions', label: 'Cảm xúc', types: ['reaction', 'message_reaction'] },
   { key: 'comments', label: 'Bình luận', types: ['comment'] },
   { key: 'messages', label: 'Tin nhắn', types: ['message'] },
@@ -36,7 +38,7 @@ function sectionOf(ms) {
 const quote = (text, max = 90) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 function Sentence({ n }) {
-  const name = <b>{n.user.name}</b>;
+  const name = <b className="name-with-badge">{n.user.name}<GoldBadgeMark user={n.user} size={14} /></b>;
   switch (n.type) {
     case 'reaction':
       return <>{name} đã thả {n.emoji} vào khoảnh khắc của bạn</>;
@@ -96,11 +98,20 @@ function Row({ n, onOpen, onRequest }) {
 export function Notifications({ view }) {
   const data = useApp((s) => s.notifications);
   const error = useApp((s) => s.notifError);
+  const announcement = useSiteConfig((s) => s.announcement);
   const [filter, setFilter] = useState('all');
   const [viewer, setViewer] = useState(null);
   const [opening, setOpening] = useState(null);
+  const [rollcall, setRollcall] = useState({ loaded: false, posts: [] });
 
-  const refresh = useCallback((force = false) => loadNotifications({ refresh: force }), []);
+  const refresh = useCallback((force = false) => {
+    loadNotifications({ refresh: force });
+    api.rollcall(force).then((res) => {
+      setRollcall({ loaded: true, posts: res?.posts || [] });
+    }).catch(() => {
+      setRollcall((r) => ({ ...r, loaded: true }));
+    });
+  }, []);
 
   useEffect(() => {
     refresh(false);
@@ -111,9 +122,13 @@ export function Notifications({ view }) {
   }, [refresh]);
 
   const list = useMemo(() => data?.notifications || [], [data]);
-  const unreadOf = (f) => list.filter((n) => n.unread && (!f.types || f.types.includes(n.type))).length;
+  const unreadOf = (f) => {
+    if (f.key === 'rollcall') return rollcall.posts.length;
+    return list.filter((n) => n.unread && (!f.types || f.types.includes(n.type))).length;
+  };
   const shown = useMemo(() => {
-    const f = FILTERS.find((x) => x.key === filter);
+    if (filter === 'rollcall') return [];
+    const f = FILTERS.find((x) => x.key === filter) || FILTERS[0];
     return f.types ? list.filter((n) => f.types.includes(n.type)) : list;
   }, [list, filter]);
 
@@ -162,7 +177,7 @@ export function Notifications({ view }) {
 
   return (
     <>
-      <Navbar title="Thông báo" onBack={() => nav.pop(view.id)}
+      <Navbar title="Cập nhật & Thông báo" onBack={() => nav.pop(view.id)}
         right={<button type="button" className="icon-btn pressable" aria-label="Đánh dấu tất cả đã đọc" title="Đánh dấu tất cả đã đọc" disabled={!unread} onClick={readAll}><Icon name="check" /></button>} />
       <div className="view-scroll nt-scroll">
         <div className="nt-filters">
@@ -176,11 +191,58 @@ export function Notifications({ view }) {
           })}
         </div>
 
+        {announcement?.enabled && announcement.text && (filter === 'all' || filter === 'rollcall') ? (
+          <div className="rollcall-announce-card">
+            <span className="rac-icon"><Icon name="megaphone" /></span>
+            <div className="rac-body">
+              <b>Bản tin hệ thống</b>
+              <p>{announcement.text}</p>
+            </div>
+          </div>
+        ) : null}
+
+        {(filter === 'all' || filter === 'rollcall') && (rollcall.posts.length > 0 || filter === 'rollcall') ? (
+          <section className="nt-section rollcall-section">
+            <h3>Rollcall tuần của bạn bè</h3>
+            {rollcall.posts.length ? (
+              <div className="rollcall-strip">
+                {rollcall.posts.map((post) => {
+                  const firstItem = post.items?.[0];
+                  return (
+                    <div key={post.id} className="rollcall-card">
+                      <div className="rc-collage">
+                        {(post.items || []).slice(0, 4).map((it) => (
+                          <img key={it.id} src={thumb(it.thumbnailUrl || it.mainUrl, 240)} alt="" loading="lazy" />
+                        ))}
+                        {!post.items?.length && firstItem?.mainUrl ? (
+                          <img src={thumb(firstItem.mainUrl, 240)} alt="" loading="lazy" />
+                        ) : null}
+                      </div>
+                      <div className="rc-meta">
+                        <Avatar user={post.user} size={28} />
+                        <div className="rc-who">
+                          <b className="name-with-badge">{post.user?.firstName || post.user?.name || 'Bạn bè'}<GoldBadgeMark user={post.user} size={13} /></b>
+                          <small>{post.createdAt ? ago(post.createdAt) : `${post.items?.length || 0} ảnh`}</small>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rollcall-empty-box">
+                <Icon name="camera" />
+                <span>{rollcall.loaded ? 'Chưa có bài Rollcall tuần nào từ bạn bè.' : 'Đang tải Rollcall từ Locket…'}</span>
+              </div>
+            )}
+          </section>
+        ) : null}
+
         {data?.warnings?.length ? <div className="nt-warn">{data.warnings.map((w) => <p key={w}>{w}</p>)}</div> : null}
 
-        {loading && !error ? <SkeletonList rows={8} avatar={48} thumb /> : null}
-        {!data && error ? <StateView icon="bell" tone="error" title="Không tải được thông báo" text={error} action="Thử lại" onAction={() => refresh(true)} /> : null}
-        {!loading && !shown.length ? (
+        {loading && !error && filter !== 'rollcall' ? <SkeletonList rows={8} avatar={48} thumb /> : null}
+        {!data && error && filter !== 'rollcall' ? <StateView icon="bell" tone="error" title="Không tải được thông báo" text={error} action="Thử lại" onAction={() => refresh(true)} /> : null}
+        {!loading && !shown.length && filter !== 'rollcall' ? (
           <div className="empty nt-empty"><span className="nt-empty-ic"><Icon name="bell" /></span>
             <b>{filter === 'all' ? 'Chưa có thông báo nào' : 'Không có thông báo loại này'}</b>
             <p>Cảm xúc, câu trả lời, tin nhắn và lời mời kết bạn trong {data.windowDays} ngày gần nhất sẽ hiện ở đây.</p></div>

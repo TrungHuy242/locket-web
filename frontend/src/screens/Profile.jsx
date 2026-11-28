@@ -1,21 +1,19 @@
-// Redesigned Profile & Native Settings screens matching iOS Locket (Gold stamp, 4 circular actions,
-// scannable QR code, Locket Gold perks, Widgets card, App Icon & Camera Theme pickers, and full Settings).
+// Native iOS Locket Profile & Settings Bottom Sheets (matches screenshots 1870, 1904, 1761, 1701 1:1).
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
-import { getAppIconDataUrl, getAppIconSpec } from '../lib/appIcons.js';
-import { getCameraTheme } from '../lib/cameraThemes.js';
-import { ago, thumb, vibrate } from '../lib/format.js';
+import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
+import { ago, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
 import { applyUpdate, checkForUpdate, isIOS, isIOSSafari, promptInstall, pwaStore } from '../lib/pwa.js';
 import { setSetting, useSettings } from '../lib/settings.js';
 import { useSiteConfig } from '../lib/siteConfig.js';
-import { appStore, readFeedCache, useApp } from '../store.js';
+import { appStore, useApp } from '../store.js';
 import { Navbar, nav } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
 import { copyInvite, inviteLink, openFriends, shareInvite } from './Friends.jsx';
-import { openRecap } from './RecapModal.jsx';
 import {
+  GoldHeart3D,
+  formatVnMemberSince,
   openAppIconSheet,
   openCameraThemeSheet,
   openFeedbackSheet,
@@ -25,6 +23,7 @@ import {
 import {
   openBirthdateSheet,
   openBlockedAccountsSheet,
+  openEmailSheet,
   openInfoSheet,
   openNotificationsPrefSheet,
   openPasswordSheet,
@@ -71,32 +70,13 @@ async function squareBlob(file, size = 640) {
   }
 }
 
-function GoldCircularStamp({ since }) {
-  const label = `LOCKET GOLD • SINCE ${since || new Date().getFullYear()} • `;
-  return (
-    <div className="gold-stamp" aria-label={`Locket Gold Since ${since}`}>
-      <svg viewBox="0 0 100 100" className="gold-stamp-svg">
-        <defs>
-          <path id="goldStampCircle" d="M 50, 50 m -36, 0 a 36,36 0 1,1 72,0 a 36,36 0 1,1 -72,0" />
-        </defs>
-        <text fill="currentColor" fontSize="9.6" fontWeight="900" letterSpacing="1.5">
-          <textPath href="#goldStampCircle">{label.repeat(2)}</textPath>
-        </text>
-      </svg>
-      <span className="gold-stamp-core">💛</span>
-    </div>
-  );
-}
-
 export function Profile({ view }) {
   const user = useApp((s) => s.user);
   const isAdmin = useApp((s) => s.isAdmin);
   const friendCount = useApp((s) => s.friends.length);
   const settings = useSettings();
   const hasGold = useHasGold();
-  const showGoldBadge = hasGold && settings.goldBadge !== false;
-  const activeIcon = getAppIconSpec(hasGold ? settings.appIcon : 'classic');
-  const activeCamTheme = getCameraTheme(settings.cameraTheme, hasGold);
+  const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
   const fileRef = useRef(null);
 
   useEffect(() => {
@@ -118,22 +98,60 @@ export function Profile({ view }) {
   };
 
   const pickAvatar = async () => {
-    const choice = await ui.actionSheet({ actions: [{ label: 'Chọn ảnh từ thư viện', value: 'pick' }] });
+    const choice = await ui.actionSheet({ actions: [{ label: 'Chọn ảnh đại diện mới', value: 'pick' }] });
     if (choice === 'pick') fileRef.current?.click();
   };
 
-  const toggleGoldBadge = () => {
+  const toggleGoldBadge = async () => {
     if (!hasGold) {
-      openLocketGoldSheet('Huy hiệu trái tim vàng trên ảnh đại diện là đặc quyền của Locket Gold VIP.');
+      openLocketGoldSheet('Huy hiệu Locket Gold giúp tất cả bạn bè nhìn thấy biểu tượng vàng trên hồ sơ & khoảnh khắc của bạn.');
       return;
     }
+    const next = !showGoldBadge;
     vibrate(10);
-    setSetting('goldBadge', !(settings.goldBadge !== false));
+    setSetting('goldBadge', next);
+    appStore.set((s) => (s.user ? {
+      user: {
+        ...s.user,
+        badge: next ? 'locket_gold' : null,
+        gold: { ...(s.user.gold || {}), active: true, badgeVisible: next },
+      },
+    } : {}));
+    try {
+      const res = await api.syncGoldBadge(next);
+      const badgeVal = res?.badge !== undefined ? res.badge : (next ? 'locket_gold' : null);
+      appStore.set((s) => (s.user ? {
+        user: {
+          ...s.user,
+          badge: badgeVal,
+          gold: { ...(s.user.gold || {}), active: true, badgeVisible: next },
+        },
+      } : {}));
+      if (next) {
+        ui.success(
+          res?.syncedUpstream
+            ? 'Đã bật huy hiệu Locket Gold — đồng bộ trên cả Web và App Locket!'
+            : 'Đã bật huy hiệu Locket Gold — mọi người trên web đều nhìn thấy!',
+          2400,
+        );
+      } else {
+        ui.info('Đã ẩn huy hiệu Locket Gold khỏi hồ sơ của bạn', 1800);
+      }
+    } catch (err) {
+      setSetting('goldBadge', !next);
+      appStore.set((s) => (s.user ? {
+        user: {
+          ...s.user,
+          badge: !next ? 'locket_gold' : null,
+          gold: { ...(s.user.gold || {}), active: true, badgeVisible: !next },
+        },
+      } : {}));
+      ui.error(err.message || 'Không cập nhật được huy hiệu Locket Gold');
+    }
   };
 
-  const cachedFeed = readFeedCache(user?.uid);
-  const latestThumb = cachedFeed?.moments?.[0]?.image ? thumb(cachedFeed.moments[0].image, 128) : '';
   const cleanLink = inviteLink().replace(/^https?:\/\//, '');
+  const memberSince = formatVnMemberSince(user);
 
   return (
     <>
@@ -143,10 +161,12 @@ export function Profile({ view }) {
         onBack={() => nav.pop(view.id)}
         right={(
           <div className="nav-actions">
-            <button type="button" className="icon-btn pressable" aria-label="Bạn bè" onClick={openFriends}>
-              <Icon name="people" />
-            </button>
-            <button type="button" className="icon-btn pressable" aria-label="Cài đặt" onClick={() => nav.push('settings')}>
+            {isAdmin ? (
+              <button type="button" className="icon-btn pressable" aria-label="Bảng điều khiển Quản trị" title="Quản trị hệ thống" onClick={() => nav.push('admin')}>
+                <Icon name="shield" />
+              </button>
+            ) : null}
+            <button type="button" className="icon-btn pressable" aria-label="Cài đặt" onClick={() => nav.push('settings', {}, 'bottom')}>
               <Icon name="gear" />
             </button>
           </div>
@@ -155,17 +175,16 @@ export function Profile({ view }) {
       <div className="view-scroll profile-v2-scroll">
         <div className="profile-head profile-head-v2">
           {hasGold ? <GoldCircularStamp since={user?.gold?.since} /> : null}
-          <button type="button" className={`avatar-btn pressable ${hasGold ? 'is-gold' : ''}`} aria-label="Đổi ảnh đại diện" onClick={pickAvatar}>
+          <button type="button" className={`avatar-btn avatar-clean pressable ${hasGold ? 'is-gold' : ''}`} aria-label="Ảnh đại diện" onClick={pickAvatar}>
             <Avatar user={user} goldBadge={showGoldBadge} />
-            <span className="edit"><Icon name="pencil" /></span>
           </button>
-          <h1>{user?.name || ''}</h1>
-          <button type="button" className="profile-link-pill pressable" onClick={copyInvite}>
+          <h1 className="name-with-badge">{user?.name || ''}<GoldBadgeMark show={showGoldBadge} size={22} /></h1>
+          <button type="button" className="profile-link-row pressable" onClick={copyInvite}>
             <span>{cleanLink}</span>
             <Icon name="link" />
           </button>
 
-          {/* 4 Circular Native Profile Action Buttons */}
+          {/* 4 Circular Native Profile Action Buttons (matches 1870 & 1904) */}
           <div className="profile-quick-circles">
             <button type="button" className="pq-item pressable" onClick={openFriends}>
               <span className="pq-circle"><Icon name="people" /></span>
@@ -186,12 +205,12 @@ export function Profile({ view }) {
           </div>
         </div>
 
-        {/* Locket Gold Banner Card */}
+        {/* Locket Gold Card (matches 1870 1:1) */}
         <button type="button" className={`locket-gold-banner pressable ${hasGold ? 'active' : ''}`} onClick={() => openLocketGoldSheet()}>
-          <span className="lgb-emblem">💛</span>
+          <span className="lgb-emblem"><GoldHeart3D size={30} /></span>
           <span className="lgb-body">
-            <b>{hasGold ? 'Locket Gold' : 'Nâng cấp Locket Gold'}</b>
-            <small>{hasGold ? 'Đã mở khóa toàn bộ đặc quyền VIP của bạn' : 'Huy hiệu vàng, 32 biểu tượng & chủ đề máy ảnh'}</small>
+            <b>Locket Gold</b>
+            <small>{hasGold ? memberSince : 'Mở khóa huy hiệu, biểu tượng & chủ đề máy ảnh'}</small>
           </span>
           <span className="lgb-chev"><Icon name="chevRight" /></span>
         </button>
@@ -199,56 +218,50 @@ export function Profile({ view }) {
         {/* Stealth Owner Admin Entry — strictly invisible to non-admins */}
         {isAdmin ? (
           <button type="button" className="mem-entry admin-entry" onClick={() => nav.push('admin')}>
-            <span className="ic"><Icon name="shield" /></span>
-            <span className="grow"><b>Bảng điều khiển Quản trị</b><small>Cấp quyền Gold VIP, hộp thư góp ý, thống kê &amp; hệ thống</small></span>
+            <span className="ic"><Icon name="shieldCheckFill" /></span>
+            <span className="grow"><b>Bảng điều khiển Quản trị</b><small>Cấp quyền Gold VIP, khóa AI Gemini, hộp thư &amp; hệ thống</small></span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         ) : null}
 
-        {/* Widgets ("Tiện ích") Card */}
-        <div className="section-label widget-sec-head">
-          <span><Icon name="widget" /> Tiện ích</span>
-          <span className="new-pill">Mới +</span>
+        {/* Tiện ích Section (matches 1870: left icon + Tiện ích, right Mới [+], single 154x154 square card below) */}
+        <div className="ios-sec-header">
+          <span className="ios-sec-title"><Icon name="widget" /> Tiện ích</span>
+          <button type="button" className="ios-sec-action pressable" onClick={() => openWidgetGuideSheet(user)}>
+            <span className="ios-new-txt">Mới</span>
+            <span className="ios-plus-sq"><Icon name="plus" /></span>
+          </button>
         </div>
-        <div className="widgets-showcase">
-          <button type="button" className="widget-create-tile pressable" onClick={() => openWidgetGuideSheet(user)}>
-            {latestThumb ? <img src={latestThumb} alt="" className="wct-bg" /> : null}
-            <span className="wct-plus">+</span>
-            <b>Tạo</b>
-          </button>
-          <button type="button" className="widget-info-tile pressable" onClick={() => nav.push('memories')}>
-            <span className="wit-ic"><Icon name="calendar" /></span>
-            <b>Kỷ niệm</b>
-            <small>Lịch tháng &amp; kho lưu trữ</small>
-          </button>
-          <button type="button" className="widget-info-tile pressable" onClick={openRecap}>
-            <span className="wit-ic"><Icon name="chart" /></span>
-            <b>Recap</b>
-            <small>Chuỗi ngày &amp; bạn thân</small>
+        <div className="widget-single-row">
+          <button type="button" className="ios-widget-card pressable" onClick={() => openWidgetGuideSheet(user)}>
+            <span className="iwc-ring">
+              <Icon name="plus" />
+            </span>
+            <span className="iwc-btn">Tạo</span>
           </button>
         </div>
 
-        {/* Locket Gold Customization Group */}
-        <div className="section-label"><Icon name="crown" /> Locket Gold</div>
-        <div className="group">
+        {/* Locket Gold Customization Group (matches 1870: right link "Xem tính năng" + 3 clean rows) */}
+        <div className="ios-sec-header">
+          <span className="ios-sec-muted">Locket Gold</span>
+          <button type="button" className="ios-gold-link pressable" onClick={() => openLocketGoldSheet()}>
+            Xem tính năng
+          </button>
+        </div>
+        <div className="group ios-gold-group">
           <button type="button" className="cell" onClick={openAppIconSheet}>
-            <span className="ic"><Icon name="appIcon" /></span>
+            <span className="ic gold-ic"><Icon name="goldAppIcon" /></span>
             <span className="grow">Đổi biểu tượng ứng dụng</span>
-            <img className="cell-mini-appicon" src={getAppIconDataUrl(activeIcon.id, 64)} alt="" />
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={openCameraThemeSheet}>
-            <span className="ic"><Icon name="palette" /></span>
+            <span className="ic gold-ic"><Icon name="goldCamTheme" /></span>
             <span className="grow">Chủ đề máy ảnh</span>
-            <span className="val">{activeCamTheme.name}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <div className="cell">
-            <span className="ic"><Icon name="heart" /></span>
-            <span className="grow">
-              Huy hiệu Locket Gold
-              {!hasGold ? <span className="sub">Cần tài khoản Locket Gold VIP</span> : null}
-            </span>
+            <span className="ic gold-ic"><Icon name="goldSeal" /></span>
+            <span className="grow">Huy hiệu Locket Gold</span>
             <button
               type="button"
               className="switch gold-switch pressable"
@@ -425,10 +438,10 @@ export function Settings({ view, onSignOut }) {
     try {
       const fresh = await api.me();
       appStore.set((s) => (s.user ? { user: { ...s.user, ...fresh } } : {}));
-      if (fresh?.gold?.active) {
-        ui.success('👑 Đã khôi phục & đồng bộ đặc quyền Locket Gold VIP!');
+      if (fresh?.gold?.active || fresh?.badge === 'locket_gold') {
+        ui.success('Đã khôi phục & đồng bộ đặc quyền Locket Gold!');
       } else {
-        ui.info('Tài khoản hiện ở gói tiêu chuẩn. Bạn có thể gửi yêu cầu cấp Gold cho Quản trị viên.');
+        ui.info('Tài khoản hiện ở gói tiêu chuẩn. Bạn có thể gửi yêu cầu cấp Gold trong mục Locket Gold.');
       }
     } catch (err) {
       ui.error(err.message);
@@ -442,18 +455,8 @@ export function Settings({ view, onSignOut }) {
       title: 'Số điện thoại',
       message: user?.phone
         ? `Số điện thoại đang liên kết: ${user.phone}`
-        : 'Tài khoản này đăng nhập qua Email. Để đổi số điện thoại SMS, hãy thực hiện trên ứng dụng Locket di động.',
+        : 'Tài khoản này đăng nhập qua Email. Để liên kết số điện thoại SMS, hãy thực hiện trên ứng dụng Locket di động.',
       buttons: [{ label: 'Đã hiểu', bold: true }],
-    });
-  };
-
-  const showEmailInfo = () => {
-    ui.alert({
-      title: 'Địa chỉ Email',
-      message: user?.email
-        ? `Email đăng nhập hiện tại: ${user.email}`
-        : 'Chưa có địa chỉ email gắn với hồ sơ này.',
-      buttons: [{ label: 'Đóng', bold: true }],
     });
   };
 
@@ -469,111 +472,103 @@ export function Settings({ view, onSignOut }) {
     <>
       <Navbar title="Cài đặt" onBack={() => nav.pop(view.id)} />
       <div className="view-scroll settings-v2-scroll">
-        {/* 1. Thiết lập tiện ích */}
-        <div className="section-label"><Icon name="widget" /> Thiết lập tiện ích</div>
-        <div className="group">
+        {/* 1. Thiết lập tiện ích (matches 1761) */}
+        <div className="ios-settings-head"><Icon name="widget" /> Thiết lập tiện ích</div>
+        <div className="group ios-settings-group">
           <button type="button" className="cell" onClick={() => openWidgetGuideSheet(user)}>
-            <span className="ic"><Icon name="plus" /></span>
+            <span className="ic"><Icon name="widgetPlus" /></span>
             <span className="grow">Cách thêm tiện ích</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         </div>
 
-        {/* 2. Tổng quát */}
-        <div className="section-label"><Icon name="user" /> Tổng quát</div>
-        <div className="group">
+        {/* 2. Tổng quát (matches 1761) */}
+        <div className="ios-settings-head"><Icon name="userCircle" /> Tổng quát</div>
+        <div className="group ios-settings-group">
           <button type="button" className="cell" onClick={openNotificationsPrefSheet}>
-            <span className="ic"><Icon name="bell" /></span>
+            <span className="ic"><Icon name="bellFill" /></span>
             <span className="grow">Thông báo</span>
-            <span className="val">{settings.notifications ? 'Đang bật' : 'Tắt'}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={openBirthdateSheet}>
             <span className="ic"><Icon name="cake" /></span>
             <span className="grow">Sửa ngày sinh</span>
-            <span className="val">{user?.birthdate || 'Thêm'}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={editName}>
-            <span className="ic"><Icon name="pencil" /></span>
+            <span className="ic"><Icon name="aa" /></span>
             <span className="grow">Sửa tên</span>
-            <span className="val">{user?.name || '—'}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => avatarInputRef.current?.click()}>
-            <span className="ic"><Icon name="camera" /></span>
+            <span className="ic"><Icon name="userCircle" /></span>
             <span className="grow">Chỉnh sửa ảnh đại diện</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={showPhoneInfo}>
-            <span className="ic"><Icon name="phone" /></span>
+            <span className="ic"><Icon name="phoneFill" /></span>
             <span className="grow">Số điện thoại</span>
-            <span className="val">{user?.phone || 'Xem'}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
-          <button type="button" className="cell" onClick={showEmailInfo}>
-            <span className="ic"><Icon name="mail" /></span>
-            <span className="grow">{user?.email ? 'Địa chỉ email' : 'Thêm địa chỉ email'}</span>
-            <span className="val">{user?.email || '—'}</span>
+          <button type="button" className="cell" onClick={() => openEmailSheet(user?.email)}>
+            <span className="ic"><Icon name="mailFill" /></span>
+            <span className="grow">{user?.email ? 'Đổi địa chỉ email' : 'Thêm địa chỉ email'}</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openPasswordSheet(user?.email)}>
-            <span className="ic"><Icon name="lock" /></span>
+            <span className="ic"><Icon name="lockFill" /></span>
             <span className="grow">Đổi mật khẩu</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         </div>
 
-        {/* 3. Hỗ trợ */}
-        <div className="section-label"><Icon name="help" /> Hỗ trợ</div>
-        <div className="group">
+        {/* 3. Hỗ trợ (matches 1761 & 1701) */}
+        <div className="ios-settings-head"><Icon name="infoCircleFill" /> Hỗ trợ</div>
+        <div className="group ios-settings-group">
           <button type="button" className="cell" onClick={() => openInfoSheet('help')}>
-            <span className="ic"><Icon name="help" /></span>
+            <span className="ic"><Icon name="infoCircleFill" /></span>
             <span className="grow">Trung tâm trợ giúp</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openInfoSheet('parents')}>
-            <span className="ic"><Icon name="people" /></span>
+            <span className="ic"><Icon name="parents" /></span>
             <span className="grow">Trung tâm phụ huynh</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openInfoSheet('safety')}>
-            <span className="ic"><Icon name="shield" /></span>
+            <span className="ic"><Icon name="shieldCheckFill" /></span>
             <span className="grow">Trung tâm an toàn</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openFeedbackSheet('bug')}>
-            <span className="ic"><Icon name="bug" /></span>
+            <span className="ic"><Icon name="alertCircleFill" /></span>
             <span className="grow">Báo cáo sự cố</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openFeedbackSheet('suggestion')}>
-            <span className="ic"><Icon name="sparkles" /></span>
+            <span className="ic"><Icon name="chatPlusFill" /></span>
             <span className="grow">Gửi đề xuất</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={restorePurchases} disabled={restoring}>
-            <span className="ic"><Icon name="refresh" /></span>
+            <span className="ic"><Icon name="restoreDollar" /></span>
             <span className="grow">Khôi phục đơn hàng</span>
             {restoring ? <span className="spinner" /> : <span className="chev"><Icon name="chevRight" /></span>}
           </button>
         </div>
 
-        {/* 4. Riêng tư & bảo mật */}
-        <div className="section-label"><Icon name="lock" /> Riêng tư &amp; bảo mật</div>
-        <div className="group">
+        {/* 4. Riêng tư & bảo mật (matches 1701) */}
+        <div className="ios-settings-head"><Icon name="lockFill" /> Riêng tư &amp; bảo mật</div>
+        <div className="group ios-settings-group">
           <button type="button" className="cell" onClick={openBlockedAccountsSheet}>
-            <span className="ic"><Icon name="ban" /></span>
+            <span className="ic"><Icon name="banCircle" /></span>
             <span className="grow">Tài khoản đã bị chặn</span>
             {blockedCount > 0 ? <span className="val">{blockedCount}</span> : null}
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <div className="cell">
-            <span className="ic"><Icon name="checkSquare" /></span>
-            <span className="grow">
-              Gửi xác nhận đã đọc
-              <span className="sub">Cho bạn bè biết khi bạn đã đọc tin nhắn của họ</span>
-            </span>
+            <span className="ic"><Icon name="chatCheckFill" /></span>
+            <span className="grow">Gửi xác nhận đã đọc</span>
             <button
               type="button"
               className="switch gold-switch pressable"
@@ -583,25 +578,16 @@ export function Settings({ view, onSignOut }) {
               onClick={() => setSetting('ghostRead', readReceiptsOn)}
             />
           </div>
-          <button type="button" className="cell" onClick={() => ui.sheet(() => <PrivacyDataSheet />, { full: true })}>
-            <span className="ic"><Icon name="cloud" /></span>
+          <button type="button" className="cell" onClick={() => ui.sheet(() => <PrivacyDataSheet />, { full: true, className: 'sheet-dark-elevated' })}>
+            <span className="ic"><Icon name="handRaisedFill" /></span>
             <span className="grow">Quyền riêng tư và dữ liệu</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         </div>
 
-        {/* 5. Máy ảnh & Giao diện Web */}
-        <div className="section-label"><Icon name="camera" /> Máy ảnh &amp; Giao diện</div>
-        <div className="group">
-          <Appearance />
-          <Toggle k="mirrorFront" title="Lật ảnh camera trước" sub="Lưu ảnh selfie giống như bạn thấy trong khung ngắm" icon="camera" onChange={change} />
-          <Toggle k="recordAudio" title="Ghi âm khi quay video" sub="Cần quyền micro của trình duyệt" icon="mic" onChange={change} />
-          <Toggle k="saveAfterSend" title="Lưu vào máy sau khi gửi" sub="Tự tải ảnh/video về thiết bị" icon="download" onChange={change} />
-        </div>
-
-        {/* 6. Giới thiệu */}
-        <div className="section-label"><Icon name="info" /> Giới thiệu</div>
-        <div className="group">
+        {/* 5. Giới thiệu (matches 1701) */}
+        <div className="ios-settings-head"><Icon name="heart" /> Giới thiệu</div>
+        <div className="group ios-settings-group">
           <a className="cell" href="https://www.tiktok.com/@locketcamera" target="_blank" rel="noopener noreferrer">
             <span className="ic"><Icon name="tiktok" /></span>
             <span className="grow">TikTok</span>
@@ -613,8 +599,8 @@ export function Settings({ view, onSignOut }) {
             <span className="chev"><Icon name="chevRight" /></span>
           </a>
           <a className="cell" href="https://x.com/locketcamera" target="_blank" rel="noopener noreferrer">
-            <span className="ic"><Icon name="twitter" /></span>
-            <span className="grow">Twitter</span>
+            <span className="ic"><Icon name="xLogo" /></span>
+            <span className="grow">X (Twitter)</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </a>
           <button type="button" className="cell" onClick={shareInvite}>
@@ -623,20 +609,28 @@ export function Settings({ view, onSignOut }) {
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openFeedbackSheet('suggestion')}>
-            <span className="ic"><Icon name="star" /></span>
+            <span className="ic"><Icon name="starFill" /></span>
             <span className="grow">Đánh giá Locket</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
           <button type="button" className="cell" onClick={() => openInfoSheet('terms')}>
-            <span className="ic"><Icon name="info" /></span>
+            <span className="ic"><Icon name="signature" /></span>
             <span className="grow">Điều khoản dịch vụ</span>
             <span className="chev"><Icon name="chevRight" /></span>
           </button>
         </div>
 
+        {/* 6. Tùy chọn Máy ảnh Web */}
+        <div className="ios-settings-head"><Icon name="camera" /> Tùy chọn Máy ảnh</div>
+        <div className="group ios-settings-group">
+          <Appearance />
+          <Toggle k="mirrorFront" title="Lật ảnh camera trước" sub="Lưu ảnh selfie đúng chiều gương" icon="camera" onChange={change} />
+          <Toggle k="recordAudio" title="Ghi âm khi quay video" sub="Thu âm thanh khi nhấn giữ quay" icon="mic" onChange={change} />
+          <Toggle k="saveAfterSend" title="Tự lưu về máy sau khi gửi" icon="download" onChange={change} />
+        </div>
+
         {/* 7. Đăng xuất */}
-        <div className="section-label" style={{ color: 'var(--danger)' }}>Tài khoản</div>
-        <div className="group">
+        <div className="group ios-settings-group" style={{ marginTop: 22 }}>
           <button type="button" className="cell danger" onClick={logout}>
             <span className="ic"><Icon name="logout" /></span>
             <span className="grow">Đăng xuất</span>

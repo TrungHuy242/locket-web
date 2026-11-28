@@ -109,6 +109,8 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
         self._notif_cache: Optional[dict] = None
         self._notif_lock = threading.Lock()
         self._notif_pool = ThreadPoolExecutor(max_workers=3)
+        self._filters_cache: Optional[tuple[float, list]] = None
+        self._rollcall_cache: Optional[tuple[float, list]] = None
 
     # ---------------------------------------------------------------- SDK patches
     def _patch_session_safety(self) -> None:
@@ -372,6 +374,7 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
         first = profile.get("first_name") or ""
         last = profile.get("last_name") or ""
         username = profile.get("username") or ""
+        badge = profile.get("badge")
         return {
             "uid": profile.get("uid") or uid or "",
             "firstName": first,
@@ -379,6 +382,7 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
             "name": display_name(first, last, username),
             "username": username,
             "avatar": proxied(profile.get("profile_picture_url")),
+            "badge": badge if isinstance(badge, str) and badge else None,
         }
 
     def _user(self, uid: str) -> dict:
@@ -485,6 +489,7 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
         user["email"] = profile.get("email") or self.client.session.email
         user["birthdate"] = profile.get("birthdate")
         user["phone"] = profile.get("phone") or profile.get("phone_number") or ""
+        user["createdAt"] = to_ms(profile.get("created_at")) or 0
         now = time.time()
         with self._state_lock:
             self._me = user
@@ -505,6 +510,116 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
             if self._me is not None:
                 self._me["birthdate"] = birthdate
         return updated
+
+    def update_badge(self, badge: Optional[str]) -> dict:
+        self._token()
+        synced = False
+        try:
+            res = self.client.post_api("changeProfileInfo", {"badge": badge})
+            if isinstance(res, dict) and not res.get("error") and not res.get("errors"):
+                synced = True
+                with self._state_lock:
+                    if self._me is not None:
+                        self._me["badge"] = badge
+        except Exception as exc:
+            log.debug("Upstream badge sync skipped: %s", exc)
+        return {"syncedUpstream": synced, "badge": badge}
+
+    def update_email(self, new_email: str) -> dict:
+        clean = (new_email or "").strip()
+        token = self._token()
+        url = f"{self.client.session.FIREBASE_AUTH_URL}:update?key={self.client.session.FIREBASE_API_KEY}"
+        headers = {
+            "User-Agent": self.client.device.user_agent,
+            "X-Ios-Bundle-Identifier": self.client.device.bundle_id,
+            "Content-Type": "application/json",
+        }
+        try:
+            res = self._http.post(url, json={"idToken": token, "email": clean, "returnSecureToken": True}, headers=headers, timeout=12)
+        except requests.RequestException as exc:
+            raise ProviderError("Không kết nối được máy chủ xác thực Locket.", 502) from exc
+        if res.status_code != 200:
+            raw = res.text or ""
+            if "EMAIL_EXISTS" in raw:
+                raise ProviderError("Địa chỉ email này đã được gắn với một tài khoản Locket khác.", 400)
+            if "INVALID_EMAIL" in raw:
+                raise ProviderError("Địa chỉ email không hợp lệ.", 400)
+            if "CREDENTIAL_TOO_OLD_LOGIN_AGAIN" in raw:
+                raise ProviderError("Phiên đăng nhập đã lâu. Hãy đăng xuất và đăng nhập lại trước khi đổi email.", 400)
+            raise ProviderError("Locket yêu cầu xác minh thiết bị khi đổi email trực tiếp.", 400)
+        data = res.json()
+        with self._lock:
+            self.client.session.email = clean
+            self.client.session.id_token = data.get("idToken", token)
+            self.client.session.refresh_token = data.get("refreshToken", self.client.session.refresh_token)
+            self.client.session.save()
+        try:
+            self.client.post_api("updateEmailAddress", {"email": clean})
+        except Exception:
+            pass
+        updated = dict(self.me(refresh=True))
+        updated["email"] = clean
+        with self._state_lock:
+            if self._me is not None:
+                self._me["email"] = clean
+        return updated
+
+    def server_filters(self) -> list:
+        now = time.time()
+        with self._state_lock:
+            if self._filters_cache and now - self._filters_cache[0] < 600:
+                return self._filters_cache[1]
+        self._token()
+        out = []
+        try:
+            raw = self.client.moments.get_filters()
+            items = raw.get("filters", raw) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                for it in items[:40]:
+                    if isinstance(it, dict):
+                        out.append({
+                            "id": str(it.get("id") or it.get("filter_id") or "")[:64],
+                            "name": str(it.get("name") or it.get("title") or "")[:64],
+                            "type": str(it.get("type") or "")[:32],
+                        })
+        except Exception as exc:
+            log.debug("getFilters upstream unavailable: %s", exc)
+        with self._state_lock:
+            self._filters_cache = (now, out)
+        return out
+
+    def rollcall(self) -> list:
+        now = time.time()
+        with self._state_lock:
+            if self._rollcall_cache and now - self._rollcall_cache[0] < 300:
+                return self._rollcall_cache[1]
+        self._token()
+        posts = []
+        try:
+            raw = self.client.moments.get_rollcall_posts()
+            items = raw.get("posts", raw.get("items", raw)) if isinstance(raw, dict) else raw
+            if isinstance(items, list):
+                uids = [str(it.get("user") or it.get("user_uid") or "") for it in items if isinstance(it, dict)]
+                users = self._users(uids) if uids else {}
+                for it in items[:30]:
+                    if not isinstance(it, dict):
+                        continue
+                    uid = str(it.get("user") or it.get("user_uid") or "")
+                    img = it.get("main_url") or it.get("image_url") or it.get("thumbnail_url")
+                    if not img:
+                        continue
+                    posts.append({
+                        "id": str(it.get("uid") or it.get("canonical_uid") or it.get("id") or len(posts)),
+                        "user": users.get(uid) or self._user_from_profile({}, uid),
+                        "image": proxied(img),
+                        "caption": str(it.get("caption") or "")[:200],
+                        "createdAt": to_ms(it.get("date") or it.get("created_at")),
+                    })
+        except Exception as exc:
+            log.debug("getRollcallPosts upstream unavailable: %s", exc)
+        with self._state_lock:
+            self._rollcall_cache = (now, posts)
+        return posts
 
     def change_password(self, new_password: str) -> dict:
         token = self._token()

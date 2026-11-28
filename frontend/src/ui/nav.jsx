@@ -1,7 +1,7 @@
 // Pushed pages (profile, settings, friends, chat, thread). On phones they slide like a
 // UINavigationController; on desktop they become centred pages (see layout.css).
 // The browser back button / Android back gesture closes the top overlay or page.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createStore } from '../lib/createStore.js';
 import { Icon } from '../lib/icons.jsx';
 import { ui } from './overlays.jsx';
@@ -9,15 +9,17 @@ import { ui } from './overlays.jsx';
 export const navStore = createStore({ stack: [] });
 let seq = 0;
 const OUT_MS = 480;
+const SHEET_VIEWS = new Set(['profile', 'settings', 'friends', 'notifications']);
 
 function removeLater(id) {
   setTimeout(() => navStore.set((s) => ({ stack: s.stack.filter((v) => v.id !== id) })), OUT_MS);
 }
 
 export const nav = {
-  push(type, props = {}, from = 'right') {
+  push(type, props = {}, from) {
+    const resolvedFrom = from ?? (SHEET_VIEWS.has(type) ? 'bottom' : 'right');
     const id = ++seq;
-    navStore.set((s) => ({ stack: [...s.stack, { id, type, props, from, closing: false }] }));
+    navStore.set((s) => ({ stack: [...s.stack, { id, type, props, from: resolvedFrom, closing: false }] }));
     try { history.pushState({ locketView: id }, ''); } catch { /* sandboxed */ }
     return id;
   },
@@ -32,7 +34,7 @@ export const nav = {
   openRoot(type, props = {}, from) {
     ui.closeAll();
     navStore.set({ stack: [] });
-    nav.push(type, props, from ?? (type === 'profile' ? 'left' : 'right'));
+    nav.push(type, props, from ?? (SHEET_VIEWS.has(type) ? 'bottom' : 'right'));
   },
   closeAll() {
     ui.closeAll();
@@ -74,18 +76,61 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// One pushed page with its enter/leave transition.
+// One pushed page with its enter/leave transition (and iOS 18 bottom-sheet pull-down physics when from === 'bottom').
 export function View({ view, under, className = '', children }) {
   const [entered, setEntered] = useState(false);
+  const drag = useRef(null);
+  const [dy, setDy] = useState(0);
   useEffect(() => {
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setEntered(true)); });
     const fallback = setTimeout(() => setEntered(true), 80);
     return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); clearTimeout(fallback); };
   }, []);
+  const isSheet = view.from === 'bottom';
   const state = entered && !view.closing ? 'in' : '';
   const behind = under ? `under-${under}` : '';
-  return <div className={`view from-${view.from} ${state} ${behind} ${view.root ? 'root' : ''} ${className}`}>{children}</div>;
+
+  const begin = (e) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { y: e.clientY };
+  };
+  const move = (e) => {
+    if (drag.current) setDy(Math.max(0, e.clientY - drag.current.y));
+  };
+  const end = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    if (dy > 110) nav.pop(view.id);
+    setDy(0);
+  };
+
+  return (
+    <>
+      {isSheet ? (
+        <div
+          className={`view-sheet-backdrop ${state}`}
+          onClick={() => nav.pop(view.id)}
+          aria-hidden="true"
+        />
+      ) : null}
+      <div
+        className={`view from-${view.from} ${isSheet ? 'ios-card-sheet' : ''} ${state} ${behind} ${view.root ? 'root' : ''} ${drag.current ? 'dragging' : ''} ${className}`}
+        style={dy ? { transform: `translateY(${dy}px)` } : undefined}
+      >
+        {isSheet ? (
+          <div
+            className="view-sheet-grab"
+            onPointerDown={begin}
+            onPointerMove={move}
+            onPointerUp={end}
+            onPointerCancel={end}
+          />
+        ) : null}
+        {children}
+      </div>
+    </>
+  );
 }
 
 export function Navbar({ title, back = 'left', right = null, onBack }) {

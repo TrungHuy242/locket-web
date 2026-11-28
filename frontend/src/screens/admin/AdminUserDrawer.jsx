@@ -63,7 +63,7 @@ export function AdminUserDrawer({ user, onClose, onUpdated }) {
     try {
       const next = !user.isGold;
       await api.admin.toggleUserGold(user.uid, next);
-      ui.success(next ? `👑 Đã cấp Locket Gold VIP cho ${user.name}` : `Đã thu hồi Locket Gold của ${user.name}`);
+      ui.success(next ? `Đã cấp Locket Gold VIP cho ${user.name}` : `Đã thu hồi Locket Gold của ${user.name}`);
       onUpdated?.();
     } catch (err) {
       ui.error(err.message);
@@ -149,7 +149,7 @@ export function AdminUserDrawer({ user, onClose, onUpdated }) {
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 6 }}>
                 {user.online ? <span className="adm-tag online">● Đang online</span> : null}
                 {user.isAdmin ? <span className="adm-tag admin">Chủ sở hữu</span> : null}
-                {user.isGold ? <span className="adm-tag gold">👑 Gold VIP{user.goldSince ? ` (${user.goldSince})` : ''}</span> : null}
+                {user.isGold ? <span className="adm-tag gold">Gold VIP{user.goldSince ? ` (${user.goldSince})` : ''}</span> : null}
                 {user.whitelisted ? <span className="adm-tag wl">Whitelist</span> : null}
                 {user.invited ? <span className="adm-tag info">Đã dùng mã mời</span> : null}
                 {user.banned ? <span className="adm-tag banned">Đang bị chặn</span> : null}
@@ -237,7 +237,7 @@ export function AdminUserDrawer({ user, onClose, onUpdated }) {
                   loading={busy === 'gold'}
                   onClick={toggleGold}
                 >
-                  {user.isGold ? '👑 Đang có Gold VIP (Thu hồi)' : '👑 Cấp Locket Gold VIP'}
+                  {user.isGold ? 'Đang có Gold VIP (Thu hồi)' : 'Cấp Locket Gold VIP'}
                 </Button>
 
                 <Button

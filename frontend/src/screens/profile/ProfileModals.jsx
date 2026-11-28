@@ -16,6 +16,7 @@ import { setSetting, useSettings } from '../../lib/settings.js';
 import { appStore, loadFriends, readFeedCache, useApp } from '../../store.js';
 import { ui } from '../../ui/overlays.jsx';
 import { copyInvite, inviteLink, shareInvite } from '../Friends.jsx';
+import { GoldHeart3D } from './GoldSheets.jsx';
 
 export function ProfileQrSheet({ user, hasGold }) {
   const link = inviteLink();
@@ -84,7 +85,7 @@ export function ProfileQrSheet({ user, hasGold }) {
         </div>
         <div className="qr-box">
           {qrDataUrl ? <img src={qrDataUrl} alt="Mã QR kết bạn Locket" /> : <span>Không tạo được mã QR</span>}
-          <span className="qr-center-heart" aria-hidden="true">💛</span>
+          <span className="qr-center-heart" aria-hidden="true"><GoldHeart3D size={22} /></span>
         </div>
         <p className="qr-hint">Đưa camera điện thoại của bạn bè quét mã này để kết bạn ngay lập tức</p>
       </div>
@@ -131,7 +132,7 @@ export function WidgetGuideSheet({ user }) {
           {latest?.image ? (
             <img src={thumb(latest.image, 360)} alt="" />
           ) : (
-            <div className="widget-mock-placeholder">💛</div>
+            <div className="widget-mock-placeholder"><GoldHeart3D size={48} /></div>
           )}
           <span className="widget-mock-label">{latest ? (latest.mine ? 'Bạn' : latest.user?.firstName || 'Bạn bè') : 'Locket'}</span>
         </div>
@@ -279,7 +280,59 @@ export function PasswordSheet({ email, onClose }) {
 }
 
 export function openPasswordSheet(email) {
-  const ctl = ui.sheet(() => <PasswordSheet email={email} onClose={() => ctl.close()} />);
+  const ctl = ui.sheet(() => <PasswordSheet email={email} onClose={() => ctl.close()} />, { className: 'sheet-dark-elevated' });
+}
+
+export function EmailSheet({ currentEmail = '', onClose }) {
+  const [email, setEmail] = useState(currentEmail || '');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    const clean = email.trim().toLowerCase();
+    if (!clean || !clean.includes('@') || busy) return;
+    setBusy(true);
+    try {
+      const updated = await api.updateEmail(clean);
+      appStore.set((s) => (s.user ? { user: { ...s.user, ...updated, email: clean } } : {}));
+      vibrate(14);
+      ui.success('Đã cập nhật địa chỉ email thành công!');
+      onClose?.();
+    } catch (err) {
+      ui.error(err.message || 'Không cập nhật được địa chỉ email');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="gold-sheet">
+      <div className="gold-sheet-head">
+        <h2>{currentEmail ? 'Đổi địa chỉ email' : 'Thêm địa chỉ email'}</h2>
+        <p>Liên kết email với tài khoản Locket để đăng nhập và khôi phục mật khẩu an toàn</p>
+      </div>
+      <form onSubmit={submit} className="fb-form">
+        <label className="fb-field">
+          <span>Địa chỉ email</span>
+          <input
+            type="email"
+            required
+            maxLength={120}
+            placeholder="tenban@gmail.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </label>
+        <button type="submit" className="btn btn-gold-cta" disabled={busy || !email.trim().includes('@')}>
+          {busy ? 'Đang đồng bộ Locket…' : 'Lưu địa chỉ email'}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+export function openEmailSheet(currentEmail) {
+  const ctl = ui.sheet(() => <EmailSheet currentEmail={currentEmail} onClose={() => ctl.close()} />, { className: 'sheet-dark-elevated' });
 }
 
 export function BlockedAccountsSheet() {
@@ -315,7 +368,7 @@ export function BlockedAccountsSheet() {
         <div className="empty" style={{ padding: '28px 0' }}><span className="spinner" /></div>
       ) : blocked.length === 0 ? (
         <div className="blocked-empty">
-          <span>🛡️</span>
+          <span className="blocked-empty-ic"><Icon name="shieldCheckFill" /></span>
           <b>Chưa có tài khoản nào bị chặn</b>
           <small>Khi bạn chặn ai đó trong danh sách bạn bè, họ sẽ xuất hiện tại đây.</small>
         </div>

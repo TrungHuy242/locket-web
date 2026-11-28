@@ -1,6 +1,6 @@
 // One moment in the vertical pager: photo, or the ORIGINAL video when the moment has one.
 import { memo, useEffect, useRef, useState } from 'react';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { CaptionPill } from '../components/CaptionPill.jsx';
 import { MyReactions } from './Interactions.jsx';
 import { Icon } from '../lib/icons.jsx';
@@ -94,7 +94,10 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
       </div>
       <div className="moment-meta">
         {!m.mine ? <Avatar user={m.user} /> : null}
-        <span>{m.mine ? 'Bạn' : (m.user.firstName || m.user.name)}</span>
+        <span className="name-with-badge">
+          {m.mine ? 'Bạn' : (m.user.firstName || m.user.name)}
+          <GoldBadgeMark user={m.user} size={16} />
+        </span>
         <span className="ago" title={m.approxDate ? 'Thời gian ước lượng theo tin nhắn nhắc tới khoảnh khắc này' : fullDate(m.createdAt)}>
           {m.approxDate ? '≈ ' : ''}{ago(m.createdAt)}
         </span>

@@ -3,7 +3,7 @@
 // app; desktop as a page. Every action updates the lists at once, then re-reads them from Locket.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { ago, fullDate, isDesktop, thumb } from '../lib/format.js';
 import { appStore, dropRelation, fold, loadFriends, useApp } from '../store.js';
@@ -157,7 +157,7 @@ export function FriendsPanel({ sheet = false, close }) {
   const row = (u, sub, actions) => (
     <div className="person" key={u.uid} role="button" tabIndex={0} onClick={() => open(u)} onKeyDown={(e) => { if (e.key === 'Enter') open(u); }}>
       <Avatar user={u} />
-      <div className="who">{u.name}<small>{sub}</small></div>
+      <div className="who"><span className="name-with-badge">{u.name}<GoldBadgeMark user={u} size={15} /></span><small>{sub}</small></div>
       {actions}
     </div>
   );
@@ -182,7 +182,7 @@ export function FriendsPanel({ sheet = false, close }) {
           {lookup.state === 'error' ? <div className="empty">{lookup.message}</div> : null}
           {found ? (
             <div className="person" role="button" tabIndex={0} onClick={() => open(found)}>
-              <Avatar user={found} /><div className="who">{found.name}<small>@{found.username}</small></div>
+              <Avatar user={found} /><div className="who"><span className="name-with-badge">{found.name}<GoldBadgeMark user={found} size={15} /></span><small>@{found.username}</small></div>
               {rel === 'none' ? <BusyButton className="btn btn-gold btn-sm" onClick={() => friendActions.add(found)}><Icon name="plus" /> Thêm</BusyButton> : null}
               {rel === 'incoming' ? <BusyButton className="btn btn-gold btn-sm" onClick={() => friendActions.accept(found)}>Chấp nhận</BusyButton> : null}
               {rel === 'friend' ? <small className="rel">Đã là bạn bè</small> : null}
@@ -309,12 +309,19 @@ export function FriendProfile({ view }) {
     <>
       <Navbar title={user?.name || 'Hồ sơ'} onBack={() => nav.pop(view.id)} />
       <div className="view-scroll friend-profile">
-        <div className="profile-head">
-          <span className="avatar-ring"><Avatar user={user} /></span>
-          <h1>{user?.name}</h1>
+        <div className="profile-head profile-head-v2">
+          {user?.badge === 'locket_gold' ? <GoldCircularStamp since={user?.goldSince} /> : null}
+          <span className={`avatar-ring ${user?.badge === 'locket_gold' ? 'is-gold' : ''}`}><Avatar user={user} /></span>
+          <h1 className="name-with-badge">{user?.name}<GoldBadgeMark user={user} size={22} /></h1>
           <div className="handle">{user?.username ? `@${user.username}` : ''}</div>
           <div className={`rel-badge ${rel}`}>{RELATION_LABEL[rel]}{data?.since && rel !== 'none' ? ` · từ ${fullDate(data.since).split(' · ')[1]}` : ''}</div>
-          {user?.badge ? <div className="rel-badge gold">{String(user.badge)}</div> : null}
+          {user?.badge === 'locket_gold' ? (
+            <div className="rel-badge gold">
+              <Icon name="goldSeal" /> Thành viên Locket Gold
+            </div>
+          ) : user?.badge ? (
+            <div className="rel-badge gold">{String(user.badge)}</div>
+          ) : null}
         </div>
 
         <div className="fp-actions">

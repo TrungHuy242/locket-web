@@ -99,8 +99,38 @@ export const api = {
   me: () => request('GET', '/api/me'),
   updateName: (firstName, lastName) => request('PATCH', '/api/me', { firstName, lastName }),
   updateBirthdate: (birthdate) => request('PATCH', '/api/me/birthdate', { birthdate }),
+  updateEmail: (email) => request('PATCH', '/api/me/email', { email }),
+  syncGoldBadge: (enabled) => request('POST', '/api/me/badge', { enabled }),
   changePassword: (newPassword) => request('POST', '/api/me/password', { newPassword }),
   sendPasswordReset: () => request('POST', '/api/me/password-reset'),
+  rollcall: () => request('GET', '/api/rollcall'),
+  serverFilters: () => request('GET', '/api/filters'),
+  aiLook: async ({ imageBlob, prompt = '', lookId = '' }) => {
+    const form = new FormData();
+    form.append('image', imageBlob, 'selfie.jpg');
+    if (prompt) form.append('prompt', prompt);
+    if (lookId) form.append('look_id', lookId);
+    let res;
+    try {
+      res = await fetch('/api/tools/ai-look', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'X-Locket-Client': 'web' },
+        body: form,
+      });
+    } catch {
+      reportNetwork(false);
+      throw new ApiError(navigator.onLine ? 'Mất kết nối tới máy chủ.' : 'Không có kết nối mạng.', 0);
+    }
+    reportNetwork(true);
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch { /* ignore */ }
+      if (res.status === 401) onUnauthorized();
+      throw new ApiError(data?.error || `Lỗi ${res.status}`, res.status, data);
+    }
+    return res.blob();
+  },
   updateAvatar: (blob) => {
     const form = new FormData();
     form.append('image', blob, 'avatar.jpg');
@@ -243,6 +273,8 @@ export const api = {
     deleteFeedback: (fid) => request('DELETE', `/api/admin/feedback/${enc(fid)}`),
     getConfig: () => request('GET', '/api/admin/config'),
     saveConfig: (patch) => request('PUT', '/api/admin/config', patch),
+    getAiConfig: () => request('GET', '/api/admin/ai-config'),
+    saveAiConfig: (patch) => request('PUT', '/api/admin/ai-config', patch),
     getAccess: () => request('GET', '/api/admin/access'),
     saveAccess: (patch) => request('PUT', '/api/admin/access', patch),
     createInvite: ({ label = '', maxUses = 5, expiresDays = 0 }) => request('POST', '/api/admin/invites', { label, maxUses, expiresDays }),

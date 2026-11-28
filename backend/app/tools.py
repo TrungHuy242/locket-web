@@ -964,3 +964,118 @@ async def trending_music(limit: int = 12) -> list[dict]:
     if tracks:
         _cache_set(ck, tracks[:limit], 7200)
     return tracks[:limit]
+
+
+# --------------------------------------------------------------------------- Gemini Nano Banana ("Locket Looks") AI Image Transform
+LOOK_AI_PROMPTS: dict[str, str] = {
+    "okay_wig": "Give the person a hilarious shiny golden-yellow retro bowl-cut bob wig with straight bangs, keeping their exact face and background intact.",
+    "influencer": "Give the person glamorous glossy plump pink-rose makeup lips and subtle studio beauty lighting while keeping their exact identity.",
+    "looks_maxxing": "Give the person a comically ultra-sculpted chiseled gigachad jawline while keeping their exact eyes, hair, and background recognizable.",
+    "toothless": "Give the person a funny cheerful grin with one missing front tooth while keeping their exact face and background.",
+    "bye_brows": "Remove the person's eyebrows smoothly for a funny 'no eyebrows' look while keeping everything else identical.",
+    "bowling_ball": "Give the person a realistic shiny smooth bald head look while keeping their exact facial features and background.",
+    "blonde_bleached": "Change the person's hairstyle to a trendy platinum bleached buzzcut while keeping their exact face and background.",
+    "beard": "Add a realistic well-groomed full dark brown beard and mustache to the person while keeping their exact eyes and background.",
+    "bob_cut": "Give the person a voluminous glossy chestnut-brown wavy bob hairstyle while keeping their exact face and background.",
+    "buns": "Give the person cute double high space-buns hairstyle while keeping their exact face and background.",
+    "slimed": "Add playful bright neon-green Nickelodeon slime splashing over the person's hair while keeping their face clearly recognizable.",
+    "princess": "Place a sparkling silver diamond tiara with a pink heart gem on the person's head, keeping their exact face and background.",
+    "disco": "Add studio disco ball reflections and a glittering silver party vibe around the person while keeping their exact face.",
+    "cash_money": "Add floating hundred-dollar bills raining playfully around the person while keeping their exact face intact.",
+    "happy_bday": "Put a festive striped colorful birthday party hat with confetti on the person's head, keeping their exact face.",
+    "cutesy": "Give the person soft rosy blush cheeks and warm dreamy Y2K soft lighting while keeping their exact face.",
+    "sticker_face": "Add cute tiny glittery pastel heart and star face stickers on the person's cheeks, keeping their exact face.",
+    "flower_crown": "Place a realistic delicate white daisy and baby's-breath flower crown on the person's head, keeping their exact face.",
+    "love_bug": "Put a cute plush headband with two glowing yellow heart antennae on the person's head, keeping their exact face.",
+}
+
+
+async def generate_ai_look(
+    image_bytes: bytes,
+    prompt: str,
+    api_key: str,
+    model: str = "gemini-2.5-flash-image",
+    look_id: str = "",
+) -> bytes:
+    """Transform a captured selfie using Google Gemini Image ('Nano Banana') while preserving facial identity."""
+    import base64
+    import io
+    from PIL import Image, ImageOps
+
+    if not api_key:
+        raise LookupError("Chưa cấu hình khóa API Gemini cho AI Locket Looks trong trang Quản trị.")
+
+    preset_prompt = LOOK_AI_PROMPTS.get((look_id or "").strip())
+    effective_prompt = preset_prompt or (prompt or "").strip()
+    if not effective_prompt:
+        raise ValueError("Hãy chọn một Diện mạo hoặc nhập mô tả bạn muốn biến đổi.")
+
+    img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+    img.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
+    in_buf = io.BytesIO()
+    img.save(in_buf, "JPEG", quality=90)
+    b64_in = base64.b64encode(in_buf.getvalue()).decode("ascii")
+
+    instruction = (
+        "You are powering the 'Locket Looks' selfie camera feature. "
+        "Edit this photo according to the request while strictly preserving the person's real facial identity, "
+        "expression, skin tone, camera angle, and candid smartphone selfie realism. "
+        f"Transformation request: {effective_prompt}"
+    )
+
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_in}},
+                    {"text": instruction},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+        },
+    }
+
+    candidates_models = [model]
+    if "gemini-2.0-flash-exp-image-generation" not in candidates_models:
+        candidates_models.append("gemini-2.0-flash-exp-image-generation")
+
+    last_err = "Không nhận được ảnh từ mô hình AI."
+    async with httpx.AsyncClient(timeout=httpx.Timeout(38.0, connect=8.0)) as client:
+        for mdl in candidates_models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+            res = await client.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+            if res.status_code == 404 and mdl != candidates_models[-1]:
+                continue
+            if res.status_code in (401, 403):
+                raise PermissionError("Khóa API Gemini không hợp lệ hoặc chưa cấp quyền tạo ảnh.")
+            if res.status_code == 429:
+                raise RuntimeError("Hạn mức API Gemini đang tạm đầy, vui lòng thử lại sau vài giây.")
+            if res.status_code != 200:
+                last_err = f"Gemini HTTP {res.status_code}"
+                continue
+
+            body = res.json()
+            for cand in body.get("candidates") or []:
+                parts = (cand.get("content") or {}).get("parts") or []
+                for part in parts:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if isinstance(inline, dict) and inline.get("data"):
+                        raw_out = base64.b64decode(inline["data"])
+                        out_img = Image.open(io.BytesIO(raw_out)).convert("RGB")
+                        # Fit back to crisp 1020x1020 Locket square
+                        w, h = out_img.size
+                        side = min(w, h)
+                        cropped = out_img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+                        if side != 1020:
+                            cropped = cropped.resize((1020, 1020), Image.Resampling.LANCZOS)
+                        out_buf = io.BytesIO()
+                        cropped.save(out_buf, "JPEG", quality=92)
+                        return out_buf.getvalue()
+    raise RuntimeError(last_err)

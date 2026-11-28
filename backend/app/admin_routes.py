@@ -258,6 +258,13 @@ class FeedbackPatchBody(BaseModel):
     adminNote: Optional[str] = Field(default=None, max_length=300)
 
 
+class AiConfigBody(BaseModel):
+    apiKey: Optional[str] = Field(default=None, max_length=256)
+    model: Optional[str] = Field(default=None, max_length=80)
+    clear: bool = False
+    clearKey: bool = False
+
+
 @router.get("/api/admin/users")
 def admin_users(
     q: str = Query(default="", max_length=100),
@@ -350,6 +357,21 @@ def admin_get_config(_actor: str = Depends(require_admin)):
 @router.put("/api/admin/config")
 def admin_put_config(patch: dict, actor: str = Depends(require_admin)):
     return admin_store.update_site_config(patch, actor=actor)
+
+
+@router.get("/api/admin/ai-config")
+def admin_get_ai_config(_actor: str = Depends(require_admin)):
+    return admin_store.get_ai_config()
+
+
+@router.put("/api/admin/ai-config")
+def admin_put_ai_config(body: AiConfigBody, actor: str = Depends(require_admin)):
+    return admin_store.set_ai_config(
+        api_key=body.apiKey,
+        model=body.model,
+        clear=body.clear or body.clearKey,
+        actor=actor,
+    )
 
 
 # ------------------------------------------------------------------ access & invites

@@ -33,10 +33,41 @@ class _MockUserProvider(Provider):
         return dict(self._me)
 
     def feed(self, before=None, limit: int = 30, refresh: bool = False) -> dict:
-        return {"moments": [], "nextCursor": None, "total": 0, "syncing": False, "syncError": None, "warnings": []}
+        return {
+            "moments": [
+                {"id": "m_owner", "user": {"uid": "uid_owner", "name": "Huy", "username": "trunghuy", "avatar": None, "badge": None}},
+                {"id": "m_reg", "user": {"uid": "uid_reg", "name": "Lan", "username": "lan22", "avatar": None, "badge": None}},
+            ],
+            "nextCursor": None,
+            "total": 2,
+            "syncing": False,
+            "syncError": None,
+            "warnings": [],
+        }
+
+    def friends(self, force: bool = False) -> dict:
+        return {
+            "friends": [
+                {"uid": "uid_owner", "name": "Huy", "username": "trunghuy", "avatar": None, "badge": None},
+                {"uid": "uid_reg", "name": "Lan", "username": "lan22", "avatar": None, "badge": None},
+            ],
+            "incoming": [],
+            "outgoing": [],
+            "blocked": [],
+        }
+
+    def friend_profile(self, uid: str) -> dict:
+        return {
+            "user": {"uid": uid, "name": "Huy", "username": "trunghuy", "avatar": None, "badge": None},
+            "relation": "friend",
+            "since": 0,
+            "stats": {"moments": 0, "videos": 0, "first": 0, "last": 0, "reactionsSent": 0, "comments": 0},
+            "recent": [],
+            "inviteLink": None,
+        }
 
     def conversations(self) -> list:
-        return []
+        return [{"id": "c1", "peer": {"uid": "uid_owner", "name": "Huy", "username": "trunghuy", "avatar": None, "badge": None}, "unread": 0}]
 
     def send_message(self, peer_uid: str, text: str, moment_id=None) -> dict:
         return {"id": "msg1", "text": text}
@@ -50,6 +81,20 @@ class _MockUserProvider(Provider):
 
     def send_password_reset(self, email=None) -> dict:
         return {"ok": True, "email": email or self._me["email"]}
+
+    def update_email(self, new_email: str) -> dict:
+        self._me["email"] = new_email
+        return dict(self._me)
+
+    def update_badge(self, enabled: bool) -> dict:
+        self._me["badge"] = "locket_gold" if enabled else None
+        return {"ok": True, "badge": self._me["badge"], "syncedUpstream": True}
+
+    def rollcall(self, refresh: bool = False) -> dict:
+        return {"posts": [{"id": "rc1", "user": {"uid": self.uid, "name": self._me["name"]}, "items": []}]}
+
+    def server_filters(self) -> list:
+        return [{"id": "f1", "name": "Warm Glow"}]
 
     def logout(self) -> None:
         pass
@@ -691,5 +736,140 @@ def test_locket_gold_vip_feedback_inbox_and_account_mutations(isolated_data, mon
     # Revoke Gold VIP -> user reverts to free
     owner_client.post("/api/admin/users/uid_member/gold", json={"enabled": False}, headers=HEADERS)
     assert user_client.get("/api/session").json()["user"]["gold"]["active"] is False
+
+
+def test_ai_looks_config_email_badge_rollcall_and_filters(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    monkeypatch.setattr(config, "ADMIN_PATH", "portal-ai-looks-99")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "aipass")
+    monkeypatch.setattr(config, "ADMIN_EMAILS", frozenset({"owner@example.com"}))
+    monkeypatch.setattr(config, "ADMIN_UIDS", frozenset({"uid_owner"}))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    sid_user = main.store.new_id()
+    user_prov = _MockUserProvider("uid_reg", "reg@example.com", "Lan", "lan22")
+    main.store.register(sid_user, user_prov)
+
+    sid_native_gold = main.store.new_id()
+    native_prov = _MockUserProvider("uid_ios_gold", "ios@example.com", "Khoa", "khoagold")
+    native_prov._me["badge"] = "locket_gold"
+    main.store.register(sid_native_gold, native_prov)
+
+    sid_owner = main.store.new_id()
+    main.store.register(sid_owner, _MockUserProvider("uid_owner", "owner@example.com", "Huy", "trunghuy"))
+
+    user_client = TestClient(main.app)
+    user_client.cookies.set(config.COOKIE_NAME, sid_user)
+
+    native_client = TestClient(main.app)
+    native_client.cookies.set(config.COOKIE_NAME, sid_native_gold)
+
+    owner_client = TestClient(main.app)
+    owner_client.cookies.set(config.COOKIE_NAME, sid_owner)
+
+    # 1. Native iOS Locket Gold badge ("locket_gold") automatically grants active Gold on web
+    s_native = native_client.get("/api/session").json()
+    assert s_native["user"]["gold"]["active"] is True
+    assert s_native["user"]["gold"]["tier"] == "native"
+
+    # 2. Stealth 404 for non-admins probing /api/admin/ai-config
+    assert user_client.get("/api/admin/ai-config").status_code == 404
+    assert user_client.put("/api/admin/ai-config", json={"apiKey": "AIzaFakeKey123456"}, headers=HEADERS).status_code == 404
+
+    # 3. Initially aiLooksEnabled is False in public /api/site-config; raw key never exposed
+    pub0 = user_client.get("/api/site-config").json()
+    assert pub0["aiLooksEnabled"] is False
+
+    # 4. Owner saves Gemini API Key -> masked in /api/admin/ai-config, boolean True in /api/site-config
+    r_ai = owner_client.put(
+        "/api/admin/ai-config",
+        json={"apiKey": "AIzaSyTestSecretKey987654", "model": "gemini-2.5-flash-image"},
+        headers=HEADERS,
+    )
+    assert r_ai.status_code == 200
+    ai_json = r_ai.json()
+    assert ai_json["hasKey"] is True
+    assert "987654" not in ai_json["maskedKey"] or "AIza" in ai_json["maskedKey"]
+    assert ai_json["maskedKey"] != "AIzaSyTestSecretKey987654"
+
+    pub1 = user_client.get("/api/site-config").json()
+    assert pub1["aiLooksEnabled"] is True
+    assert "AIzaSyTestSecretKey987654" not in str(pub1)
+
+    # 5. Test /api/tools/ai-look with mocked Gemini generator
+    from backend.app import tools as tools_mod
+
+    async def _fake_ai_look(img_bytes: bytes, *, prompt: str = "", api_key: str = "", model: str = "", look_id: str = "") -> bytes:
+        assert len(img_bytes) > 0
+        assert look_id == "princess"
+        assert api_key == "AIzaSyTestSecretKey987654"
+        return b"\xff\xd8\xff\xe0fakejpeg"
+
+    monkeypatch.setattr(tools_mod, "generate_ai_look", _fake_ai_look)
+    r_look = user_client.post(
+        "/api/tools/ai-look",
+        data={"lookId": "princess", "prompt": "Princess"},
+        files={"image": ("selfie.jpg", b"\xff\xd8\xff\xe0input", "image/jpeg")},
+        headers=HEADERS,
+    )
+    assert r_look.status_code == 200
+    assert r_look.headers["content-type"] == "image/jpeg"
+    assert r_look.content.startswith(b"\xff\xd8")
+
+    # 6. Test /api/me/email, /api/me/badge (requires Gold), /api/rollcall, /api/filters
+    assert user_client.patch("/api/me/email", json={"email": "not-an-email"}, headers=HEADERS).status_code == 422
+    r_em = user_client.patch("/api/me/email", json={"email": "lan.new@example.com"}, headers=HEADERS)
+    assert r_em.status_code == 200
+    assert r_em.json()["email"] == "lan.new@example.com"
+
+    # Non-Gold user cannot force Locket Gold badge upstream
+    assert user_client.post("/api/me/badge", json={"enabled": True}, headers=HEADERS).status_code == 403
+    # Native Gold / VIP / Owner can sync badge
+    r_bg = native_client.post("/api/me/badge", json={"enabled": True}, headers=HEADERS)
+    assert r_bg.status_code == 200
+    assert r_bg.json()["badge"] == "locket_gold"
+
+    r_rc = user_client.get("/api/rollcall")
+    assert r_rc.status_code == 200
+    assert len(r_rc.json()["posts"]) == 1
+
+    r_flt = user_client.get("/api/filters")
+    assert r_flt.status_code == 200
+    assert r_flt.json()["filters"][0]["name"] == "Warm Glow"
+
+    # 7. Cross-user public visibility of Locket Gold badge:
+    # Regular user (Lan) sees Owner (Huy)'s locket_gold badge across /api/friends, /api/feed, /api/conversations,
+    # and sees an Admin-granted VIP Gold user's badge on /api/friends/{uid}/profile!
+    owner_client.post("/api/admin/users/uidGold99/gold", json={"enabled": True}, headers=HEADERS)
+
+    fr_list = user_client.get("/api/friends").json()["friends"]
+    owner_in_friends = next(u for u in fr_list if u["uid"] == "uid_owner")
+    reg_in_friends = next(u for u in fr_list if u["uid"] == "uid_reg")
+    assert owner_in_friends["badge"] == "locket_gold"
+    assert reg_in_friends["badge"] is None
+
+    prof = user_client.get("/api/friends/uidGold99/profile").json()
+    assert prof["user"]["badge"] == "locket_gold"
+    assert user_client.get("/api/friends/uidRegular99/profile").json()["user"]["badge"] is None
+
+    fd = user_client.get("/api/feed").json()["moments"]
+    assert next(m for m in fd if m["id"] == "m_owner")["user"]["badge"] == "locket_gold"
+    assert next(m for m in fd if m["id"] == "m_reg")["user"]["badge"] is None
+
+    convs = user_client.get("/api/conversations").json()["conversations"]
+    assert convs[0]["peer"]["badge"] == "locket_gold"
+
+    # When Owner turns OFF their Locket Gold badge, other users immediately stop seeing it
+    r_hide = owner_client.post("/api/me/badge", json={"enabled": False}, headers=HEADERS)
+    assert r_hide.status_code == 200
+    assert r_hide.json()["badgeVisible"] is False
+    assert next(u for u in user_client.get("/api/friends").json()["friends"] if u["uid"] == "uid_owner")["badge"] is None
+    assert next(m for m in user_client.get("/api/feed").json()["moments"] if m["id"] == "m_owner")["user"]["badge"] is None
+
+    # Turn it back ON -> immediately visible to everyone again
+    r_show = owner_client.post("/api/me/badge", json={"enabled": True}, headers=HEADERS)
+    assert r_show.status_code == 200
+    assert next(u for u in user_client.get("/api/friends").json()["friends"] if u["uid"] == "uid_owner")["badge"] == "locket_gold"
+
 
 

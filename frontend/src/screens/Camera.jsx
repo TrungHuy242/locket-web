@@ -2,7 +2,7 @@
 // videos from the device library (long clips get a 10-second trim window), preview with sound, caption
 // style and recipients, then posting to Locket. Sizes match what the iPhone app stores: photos 1020x1020,
 // clips 1080x1080 (the server encodes the final WebP / MP4 once, at high quality).
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from '../lib/icons.jsx';
 import { clock, downloadBlob, thumb, vibrate, wait } from '../lib/format.js';
@@ -12,7 +12,7 @@ import { useApp } from '../store.js';
 import { ui } from '../ui/overlays.jsx';
 import { Spinner } from '../ui/kit.jsx';
 import { ErrorBoundary } from '../components/AppStatus.jsx';
-import { FILTERS, FilterRenderer, centerCrop, filteredCanvas, webglSupported } from '../lib/filters.js';
+import { centerCrop, filteredCanvas } from '../lib/filters.js';
 import { createLiveFaceTracker, drawLookOnSquareCanvas, getLookThumbUrl } from '../lib/cameraLooks.js';
 import { ASPECTS, defaultOptions, isSquareNative, loadStyle } from '../lib/boothConfig.js';
 import { playBeep, playShutter } from '../lib/boothAudio.js';
@@ -27,15 +27,15 @@ const loadBoothEditor = () => import('./Photobooth.jsx');
 const PhotoboothEditor = lazy(() => loadBoothEditor().then((m) => ({ default: m.PhotoboothEditor })));
 import { StylePicker } from './camera/StylePicker.jsx';
 import { CropSheet } from './camera/CropSheet.jsx';
-import { BoothOverlays, CaptionEditor, FilterTray, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
+import { BoothOverlays, CaptionEditor, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
-import { openCameraThemeSheet } from './profile/GoldSheets.jsx';
 
-export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHistory }) {
+export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPosted, onOpenHistory }) {
   const user = useApp((s) => s.user);
   const friends = useApp((s) => s.friends);
   const boothEnabled = useSiteConfig((s) => s.features.photobooth);
   const looksEnabled = useSiteConfig((s) => s.features.cameraLooks !== false);
+  const aiLooksEnabled = useSiteConfig((s) => !!s.aiLooksEnabled);
   const settings = useSettings();
 
   const vfRef = useRef(null);
@@ -69,30 +69,13 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
   const [sending, setSending] = useState('idle');      // idle | sending | done
   const [progress, setProgress] = useState(null);      // upload fraction 0..1, then 'processing'
   const [spin, setSpin] = useState(0);
-  // live filters (WebGL): preview on the viewfinder and applied to the saved pixels
-  const glOk = useMemo(() => webglSupported(), []);
-  const [glLost, setGlLost] = useState(false);
-  const glRef = useRef(null);
-  const rendererRef = useRef(null);
-  const [filterId, setFilterId] = useState(() => localStorage.getItem('locket.filter') || 'none');
-  const [filterAmount, setFilterAmount] = useState(() => Number(localStorage.getItem('locket.filterAmount')) || 1);
-  const [trayOpen, setTrayOpen] = useState(false);
-  const [thumbs, setThumbs] = useState({});
-  // photo preview filter editing & self-timer & drag-drop
-  const [previewTrayOpen, setPreviewTrayOpen] = useState(false);
-  const [previewFilterId, setPreviewFilterId] = useState('none');
-  const [previewFilterAmount, setPreviewFilterAmount] = useState(1);
-  const [previewThumbs, setPreviewThumbs] = useState({});
-  const previewThumbGen = useRef(0);
-  const [timerSec, setTimerSec] = useState(0); // 0 | 3 | 5 | 10
-  const [timerCount, setTimerCount] = useState(0);
-  const timerRef = useRef({ running: false, cancel: false });
   const [draggingFile, setDraggingFile] = useState(false);
   const [fitExpand, setFitExpand] = useState(false);
-  // AR Face Looks ("Diện mạo")
+  // AR Face Looks ("Diện mạo") & Gemini Nano Banana AI Looks
   const [activeLook, setActiveLook] = useState(null);
   const [lookManual, setLookManual] = useState({ dx: 0, dy: 0, scale: 1, rot: 0 });
   const [faceBox, setFaceBox] = useState(null);
+  const [aiBusy, setAiBusy] = useState(null); // { label } | null
   const activeLookRef = useRef(activeLook);
   activeLookRef.current = activeLook;
   const lookManualRef = useRef(lookManual);
@@ -100,9 +83,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
   const faceBoxRef = useRef(faceBox);
   faceBoxRef.current = faceBox;
   const trackerRef = useRef(null);
-  const filterRef = useRef({ id: filterId, amount: filterAmount });
-  filterRef.current = { id: filterId, amount: filterAmount };
-  const glActive = glOk && !glLost && filterId !== 'none';
   // photobooth
   const [mode, setMode] = useState('photo');                       // photo | booth
   useEffect(() => { if (!boothEnabled && mode === 'booth') setMode('photo'); }, [boothEnabled, mode]);
@@ -265,17 +245,11 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     setPreset(null);
     setSelected(new Set());
     setSending('idle');
-    setPreviewTrayOpen(false);
-    setPreviewFilterId(media.initialFilterId || 'none');
-    setPreviewFilterAmount(media.initialFilterAmount ?? 1);
-    setPreviewThumbs({});
     stop();
   }, [stop, stopPreviewMusic]);
 
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
-    previewThumbGen.current += 1;
-    setPreviewTrayOpen(false);
     setPreview((p) => {
       if (p) { if (p.imageUrl) URL.revokeObjectURL(p.imageUrl); if (p.videoUrl) URL.revokeObjectURL(p.videoUrl); }
       return null;
@@ -291,150 +265,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     prevPreviewIdRef.current = rawKey;
     if (preview?.videoUrl) shotVideoRef.current?.play().catch(() => {});
   }, [preview]);
-
-  // Re-render photo preview when user changes filter or strength in preview mode
-  const applyPreviewFilter = useCallback(async (nextId, nextAmount) => {
-    const cur = previewRef.current;
-    if (!cur?.rawCanvas) return;
-    const raw = cur.rawCanvas;
-    let canvas;
-    if (glOk && nextId !== 'none') {
-      canvas = filteredCanvas(raw, { filter: nextId, amount: nextAmount, width: PHOTO_SIZE, height: PHOTO_SIZE });
-    } else {
-      canvas = raw;
-    }
-    const blob = await toBlob(canvas);
-    if (!blob || previewRef.current?.rawCanvas !== raw) return;
-    const url = URL.createObjectURL(blob);
-    setPreview((p) => {
-      if (!p || p.rawCanvas !== raw) { URL.revokeObjectURL(url); return p; }
-      if (p.imageUrl) URL.revokeObjectURL(p.imageUrl);
-      return { ...p, image: blob, imageUrl: url };
-    });
-  }, [glOk]);
-
-  const togglePreviewTray = () => {
-    if (!glOk) { ui.warning('Trình duyệt này không hỗ trợ WebGL nên chưa dùng được bộ lọc'); return; }
-    const willOpen = !previewTrayOpen;
-    setPreviewTrayOpen(willOpen);
-    const gen = ++previewThumbGen.current;
-    if (!willOpen || Object.keys(previewThumbs).length || !preview?.rawCanvas) return;
-    const snap = document.createElement('canvas');
-    snap.width = snap.height = 84;
-    snap.getContext('2d').drawImage(preview.rawCanvas, 0, 0, 84, 84);
-    let i = 0;
-    const step = () => {
-      if (previewThumbGen.current !== gen) return;
-      const batch = {};
-      const end = Math.min(i + 4, FILTERS.length);
-      for (; i < end; i += 1) {
-        const f = FILTERS[i];
-        try { batch[f.id] = filteredCanvas(snap, { filter: f.id, amount: 1, width: 84, height: 84 }).toDataURL('image/jpeg', 0.7); } catch { /* skip */ }
-      }
-      setPreviewThumbs((prev) => ({ ...prev, ...batch }));
-      if (i < FILTERS.length) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  };
-
-  /* ------------------------------------------------ live filter preview */
-  useEffect(() => { try { localStorage.setItem('locket.filter', filterId); localStorage.setItem('locket.filterAmount', String(filterAmount)); } catch { /* ignore */ } }, [filterId, filterAmount]);
-  useEffect(() => () => { rendererRef.current?.dispose(); rendererRef.current = null; }, []);
-  const trayGenRef = useRef(0);
-  useEffect(() => () => { trayGenRef.current += 1; }, []);
-
-  useEffect(() => {
-    if (!glActive || !active || preview || editor) return undefined;
-    const canvas = glRef.current;
-    if (!canvas) return undefined;
-    if (!rendererRef.current) {
-      // preserve the buffer: the video recorder copies this canvas from a timer
-      try {
-        rendererRef.current = new FilterRenderer(canvas, {
-          preserve: true,
-          onLost: () => setGlLost(true),
-          onRestored: () => setGlLost(false),
-        });
-      } catch {
-        setGlLost(true);
-        return undefined;
-      }
-    }
-    const r = rendererRef.current;
-    const t0 = performance.now();
-    let alive = true;
-    let raf = 0;
-    let vfc = 0;
-    let vfcVideo = null;
-    let lastDraw = 0;
-
-    const draw = (now) => {
-      const v = videoRef.current;
-      if (!v || v.readyState < 2 || !v.videoWidth) return;
-      // Cap live preview at 720px for smooth GPU frame times (photos & clips still export full 1020/1080)
-      const size = Math.min(720, Math.round((canvas.clientWidth || 360) * Math.min(window.devicePixelRatio || 1, 2)));
-      const look = filterRef.current;
-      if (!r.render(v, { filter: look.id, amount: look.amount, crop: centerCrop(v.videoWidth, v.videoHeight, 1, 1), width: size, height: size, time: (now - t0) / 1000 })) {
-        setGlLost(true);
-      }
-    };
-
-    const scheduleVfc = (v) => {
-      vfcVideo = v;
-      vfc = v.requestVideoFrameCallback((now) => {
-        if (!alive) return;
-        draw(now);
-        scheduleVfc(v);
-      });
-    };
-
-    const loop = (now) => {
-      if (!alive) return;
-      const v = videoRef.current;
-      if (v && typeof v.requestVideoFrameCallback === 'function' && v.readyState >= 2) {
-        draw(now);
-        scheduleVfc(v);
-        return;
-      }
-      raf = requestAnimationFrame(loop);
-      if (now - lastDraw < 32) return;
-      lastDraw = now;
-      draw(now);
-    };
-    raf = requestAnimationFrame(loop);
-    return () => {
-      alive = false;
-      cancelAnimationFrame(raf);
-      if (vfc && vfcVideo?.cancelVideoFrameCallback) vfcVideo.cancelVideoFrameCallback(vfc);
-    };
-  }, [glActive, active, preview, editor]);
-
-  // filter tray thumbnails: freeze one 84x84 snapshot and render batches of 4 per frame to avoid jank
-  const openTray = () => {
-    if (!glOk) { ui.warning('Trình duyệt này không hỗ trợ WebGL nên chưa dùng được bộ lọc'); return; }
-    const willOpen = !trayOpen;
-    setTrayOpen(willOpen);
-    const gen = ++trayGenRef.current;
-    if (!willOpen) return;
-    const v = videoRef.current;
-    if (!v?.videoWidth) return;
-    const snap = document.createElement('canvas');
-    snap.width = snap.height = 84;
-    drawSquare(snap.getContext('2d'), v, v.videoWidth, v.videoHeight, 84, { mirror: mirrorRef.current });
-    let i = 0;
-    const step = () => {
-      if (trayGenRef.current !== gen) return;
-      const batch = {};
-      const end = Math.min(i + 4, FILTERS.length);
-      for (; i < end; i += 1) {
-        const f = FILTERS[i];
-        try { batch[f.id] = filteredCanvas(snap, { filter: f.id, amount: 1, width: 84, height: 84 }).toDataURL('image/jpeg', 0.7); } catch { /* skip */ }
-      }
-      setThumbs((prev) => ({ ...prev, ...batch }));
-      if (i < FILTERS.length) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  };
 
   /* ------------------------------------------------ photobooth */
   const modeRef = useRef(mode);
@@ -499,7 +329,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     if (booth.countdown === 0 && only == null) {
       if (b.running) return;
       b.running = true;
-      setTrayOpen(false);
       try {
         if (!(await waitReady())) { ui.warning('Camera chưa sẵn sàng'); return; }
         if (!b.manual) {
@@ -529,7 +358,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     b.running = true;
     b.cancel = false;
     b.manual = null;
-    setTrayOpen(false);
     const total = only == null ? booth.shots : (shotsRef.current?.length || booth.shots);
     const order = only == null ? [...Array(total).keys()] : [only];
     const shots = only == null ? Array(total).fill(null) : [...(shotsRef.current || Array(total).fill(null))];
@@ -636,8 +464,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     if (!c.stream || !video?.videoWidth) { ui.warning('Camera chưa sẵn sàng'); return; }
     let undoFlash = () => {};
     let rawCanvas;
-    let canvas;
-    const look = filterRef.current;
     try {
       if (flashOn) {
         if (c.caps.torch && c.track) {
@@ -660,11 +486,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
       if (activeLookRef.current) {
         drawLookOnSquareCanvas(rawCanvas.getContext('2d'), PHOTO_SIZE, activeLookRef.current, faceBoxRef.current, lookManualRef.current);
       }
-      if (glOk && look.id !== 'none') {
-        canvas = filteredCanvas(rawCanvas, { filter: look.id, amount: look.amount, width: PHOTO_SIZE, height: PHOTO_SIZE });
-      } else {
-        canvas = rawCanvas;
-      }
     } finally {
       undoFlash();
     }
@@ -673,37 +494,11 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     void fl.offsetWidth;
     fl.classList.add('blink');
     vibrate(12);
-    const image = await toBlob(canvas);
-    if (image) enterPreview({ image, rawCanvas, initialFilterId: look.id, initialFilterAmount: look.amount });
-  }, [enterPreview, flashOn, glOk]);
+    const image = await toBlob(rawCanvas);
+    if (image) enterPreview({ image, rawCanvas });
+  }, [enterPreview, flashOn]);
 
-  const cancelTimer = useCallback(() => {
-    timerRef.current.cancel = true;
-    setTimerCount(0);
-  }, []);
-
-  const triggerPhoto = useCallback(async () => {
-    if (!timerSec) { takePhoto(); return; }
-    const t = timerRef.current;
-    if (t.running) { cancelTimer(); return; }
-    t.running = true;
-    t.cancel = false;
-    setTrayOpen(false);
-    try {
-      for (let n = timerSec; n > 0; n -= 1) {
-        setTimerCount(n);
-        vibrate(6);
-        await wait(1000);
-        if (t.cancel || !activeRef.current || previewRef.current) return;
-      }
-      setTimerCount(0);
-      await takePhoto();
-    } finally {
-      t.running = false;
-      setTimerCount(0);
-    }
-  }, [timerSec, takePhoto, cancelTimer]);
-  useEffect(() => () => { timerRef.current.cancel = true; }, []);
+  const triggerPhoto = takePhoto;
 
   // Live Face Tracking loop (8 fps) — active only when a Look ("Diện mạo") is equipped
   useEffect(() => {
@@ -738,6 +533,68 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     ui.info(next ? 'Đã bật ghi âm khi giữ quay video' : 'Đã tắt micro khi quay video', 1300);
   };
 
+  // Real Gemini ("Nano Banana") AI Locket Looks transformation on live frame or current preview photo
+  const applyAiLook = useCallback(async ({ lookId = '', prompt = '', label = 'Diện mạo AI', fallbackLook = null } = {}) => {
+    if (aiBusy) return;
+    let sourceBlob = previewRef.current?.image || null;
+    if (!sourceBlob) {
+      const v = videoRef.current;
+      if (cam.current.stream && v?.videoWidth) {
+        const snap = document.createElement('canvas');
+        snap.width = snap.height = PHOTO_SIZE;
+        drawSquare(snap.getContext('2d'), v, v.videoWidth, v.videoHeight, PHOTO_SIZE, {
+          mirror: shouldMirror(),
+          zoomBy: digitalZoom(),
+        });
+        sourceBlob = await toBlob(snap, 0.92);
+      }
+    }
+    if (!sourceBlob) {
+      if (fallbackLook) {
+        setActiveLook(fallbackLook);
+        setLookManual({ dx: 0, dy: 0, scale: 1, rot: 0 });
+        ui.info(`Đã gắn diện mạo "${fallbackLook.name}" (chọn ảnh hoặc bật camera để dùng AI)`, 2200);
+      } else {
+        ui.warning('Hãy bật camera hoặc chọn một tấm ảnh trước khi biến hóa bằng AI');
+      }
+      return;
+    }
+
+    setAiBusy({ label });
+    try {
+      const transformedBlob = await api.aiLook({ image: sourceBlob, lookId, prompt });
+      const bmp = await createImageBitmap(transformedBlob);
+      const rawCanvas = document.createElement('canvas');
+      rawCanvas.width = rawCanvas.height = PHOTO_SIZE;
+      drawSquare(rawCanvas.getContext('2d'), bmp, bmp.width, bmp.height, PHOTO_SIZE);
+      bmp.close?.();
+      vibrate([12, 30, 12]);
+      enterPreview({ image: transformedBlob, rawCanvas, initialFilterId: 'none', initialFilterAmount: 1 });
+      ui.success(`Đã biến hóa "${label}" bằng AI!`, 1800);
+    } catch (err) {
+      if (fallbackLook && !previewRef.current) {
+        setActiveLook(fallbackLook);
+        setLookManual({ dx: 0, dy: 0, scale: 1, rot: 0 });
+        ui.warning(`${err.message || 'AI tạm bận'} — đã chuyển sang diện mạo trực tiếp`);
+      } else {
+        ui.error(err.message || 'Không biến hóa được diện mạo AI');
+      }
+    } finally {
+      setAiBusy(null);
+    }
+  }, [aiBusy, enterPreview]);
+
+  const openCameraLooks = useCallback(() => {
+    openLooksSheet({
+      activeLook,
+      onSelect: (lk) => {
+        setActiveLook(lk);
+        setLookManual({ dx: 0, dy: 0, scale: 1, rot: 0 });
+      },
+      onApplyAiLook: aiLooksEnabled ? applyAiLook : null,
+    });
+  }, [activeLook, aiLooksEnabled, applyAiLook]);
+
   /* ------------------------------------------------ video */
   const rec = useRef({ recorder: null, done: null, pressing: false, preparing: false, holdTimer: 0 });
 
@@ -765,10 +622,8 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = VIDEO_SIZE;
     const ctx = canvas.getContext('2d');
-    // with a filter on, record the WebGL preview (already filtered) instead of the raw camera
-    const src = glOk && filterRef.current.id !== 'none' && glRef.current && rendererRef.current?.isAvailable() ? glRef.current : video;
     const paint = () => {
-      drawSquare(ctx, src, src.videoWidth || src.width, src.videoHeight || src.height, VIDEO_SIZE, { mirror, zoomBy: digitalZoom() });
+      drawSquare(ctx, video, video.videoWidth, video.videoHeight, VIDEO_SIZE, { mirror, zoomBy: digitalZoom() });
       if (activeLookRef.current) {
         drawLookOnSquareCanvas(ctx, VIDEO_SIZE, activeLookRef.current, faceBoxRef.current, lookManualRef.current);
       }
@@ -830,7 +685,7 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
     setRecording(true);
     vibrate(18);
     return true;
-  }, [stopRecording, flashOn, glOk]);
+  }, [stopRecording, flashOn]);
 
   // tap = photo, hold = record, release = stop and preview
   const onShutterDown = (e) => {
@@ -912,19 +767,15 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
           onConfirm={async (rawCanvas) => {
             bitmap.close?.();
             ctl.close();
-            const look = filterRef.current;
-            const out = glOk && look.id !== 'none'
-              ? filteredCanvas(rawCanvas, { filter: look.id, amount: look.amount, width: PHOTO_SIZE, height: PHOTO_SIZE })
-              : rawCanvas;
-            const image = await toBlob(out);
-            if (image) enterPreview({ image, rawCanvas, initialFilterId: look.id, initialFilterAmount: look.amount });
+            const image = await toBlob(rawCanvas);
+            if (image) enterPreview({ image, rawCanvas });
           }}
         />
       ), { full: true, onClose: () => bitmap.close?.() });
     } catch {
       ui.warning(/hei[cf]/i.test(file.type + file.name) ? 'Trình duyệt này không đọc được ảnh HEIC. Hãy chọn ảnh JPEG/PNG hoặc mở trang bằng Safari.' : 'Không đọc được ảnh này');
     }
-  }, [enterPreview, glOk, onVideoFile]);
+  }, [enterPreview, onVideoFile]);
 
   const onFile = (e) => {
     const file = e.target.files?.[0];
@@ -1071,7 +922,6 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
           if (file) openPickedFile(file);
         }}>
         <video ref={videoRef} className="live" playsInline muted autoPlay />
-        <canvas ref={glRef} className="live live-gl" hidden={!glActive || !!preview} aria-hidden="true" />
         {!preview && activeLook ? (
           <LiveLookOverlay
             look={activeLook}
@@ -1081,8 +931,8 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
             onClear={() => setActiveLook(null)}
           />
         ) : null}
-        <BoothOverlays mode={mode} preview={preview} run={run} timerCount={timerCount} booth={booth} boothRatio={boothRatio}
-          onCancel={cancelBooth} onFinishEarly={finishManualBooth} onCancelTimer={cancelTimer}
+        <BoothOverlays mode={mode} preview={preview} run={run} timerCount={0} booth={booth} boothRatio={boothRatio}
+          onCancel={cancelBooth} onFinishEarly={finishManualBooth}
           onToggleShots={() => {
             const seq = [2, 3, 4, 6];
             const idx = seq.indexOf(booth.shots);
@@ -1095,26 +945,20 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
           }}
           onToggleSound={() => setBoothOpt({ sound: booth.sound === false })}
           onPickGallery={() => boothFileRef.current?.click()} />
-        <FilterTray open={preview ? previewTrayOpen : trayOpen} preview={preview} previewPhoto={!!(preview && preview.rawCanvas && !preview.video)}
-          filterId={preview ? previewFilterId : filterId} filterAmount={preview ? previewFilterAmount : filterAmount}
-          thumbs={preview ? previewThumbs : thumbs}
-          onPick={(id) => {
-            if (preview) { setPreviewFilterId(id); applyPreviewFilter(id, previewFilterAmount); }
-            else setFilterId(id);
-          }}
-          onAmount={(a) => {
-            if (preview) { setPreviewFilterAmount(a); applyPreviewFilter(previewFilterId, a); }
-            else setFilterAmount(a);
-          }} />
         <PreviewLayers preview={preview} shotVideoRef={shotVideoRef} soundOn={soundOn} trimStart={trimStart}
-          previewTrayOpen={previewTrayOpen} canFilterPreview={!!(glOk && preview?.rawCanvas && !preview?.video)}
           canEditBooth={!!(preview?.fromBooth && boothShots?.length)}
           onEditBooth={onEditBoothFromPreview}
-          onTogglePreviewTray={togglePreviewTray}
           onShotTime={onShotTime} onToggleSound={toggleSound} onTrim={onTrim} />
-        {draggingFile ? <div className="vf-msg drop-hint"><b>Thả ảnh hoặc video vào đây</b><span>Hỗ trợ căn khung vuông & bộ lọc</span></div> : null}
+        {draggingFile ? <div className="vf-msg drop-hint"><b>Thả ảnh hoặc video vào đây</b><span>Hỗ trợ căn khung vuông 1:1</span></div> : null}
         {loadingFile ? <div className="vf-msg"><span className="spinner" /><span>Đang đọc video…</span></div> : null}
-        {message && !preview ? (
+        {aiBusy ? (
+          <div className="vf-ai-shimmer" role="status">
+            <span className="vf-ai-orb"><Icon name="sparkles" /></span>
+            <b>Đang biến hóa "{aiBusy.label}"…</b>
+            <small>Gemini Nano Banana đang tạo diện mạo cho bạn</small>
+          </div>
+        ) : null}
+        {message && !preview && !aiBusy ? (
           <div className="vf-msg">
             <b>{message.title}</b><span>{message.body}</span>
             {message.retry ? <button type="button" className="btn btn-dark btn-sm" onClick={() => start()}>Thử lại</button> : null}
@@ -1123,67 +967,106 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
         <div ref={flashRef} className="flash-overlay" />
         <div ref={recDotRef} className="rec-dot" hidden={!recording}>0:00</div>
 
-        {/* Native iOS top-left & top-right viewfinder controls */}
-        <button type="button" className={`vf-btn vf-tl flash ${flashOn ? 'on' : ''}`} data-when="capture" aria-label="Đèn flash" onClick={() => setFlashOn((v) => !v)}>
-          <Icon name={flashOn ? 'bolt' : 'boltOff'} />
-        </button>
-        <button type="button" className={`vf-btn vf-tl2 mic ${settings.recordAudio ? 'on' : ''}`} data-when="capture" aria-label="Micro khi quay video" title="Bật/tắt micro khi quay video" onClick={toggleMicSetting}>
-          <Icon name={settings.recordAudio ? 'mic' : 'micOff'} />
-        </button>
-        <button type="button" className="vf-btn vf-tr zoom" data-when="capture" aria-label="Thu phóng" onClick={() => { const z = zoom === 1 ? 2 : 1; setZoom(z); applyZoom(z); }}>{zoom}x</button>
-
-        {/* Bottom viewfinder controls: Diện mạo, Bộ lọc, Mở rộng ↖↘, Hẹn giờ & Chủ đề */}
-        {looksEnabled ? (
+        {/* Minimalist iOS Locket Viewfinder Controls (matches 1922_cf9252ca.jpg 1:1):
+            Top-left: Flash (or Mic while recording) · Top-right: 1× · Bottom-center: Expand ↖↘ */}
+        {recording ? (
           <button
             type="button"
-            className={`vf-btn vf-bl looks ${activeLook ? 'on' : ''} ${trayOpen ? 'tucked' : ''}`}
+            className={`vf-btn vf-tl mic ${settings.recordAudio ? 'on' : ''}`}
             data-when="capture"
-            aria-label="Diện mạo"
-            title="Diện mạo & Sticker khuôn mặt"
-            onClick={() => {
-              setTrayOpen(false);
-              openLooksSheet({
-                activeLook,
-                onSelect: (lk) => {
-                  setActiveLook(lk);
-                  setLookManual({ dx: 0, dy: 0, scale: 1, rot: 0 });
-                },
-              });
-            }}
+            aria-label="Micro khi quay video"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => { e.stopPropagation(); toggleMicSetting(); }}
           >
-            {activeLook ? <img className="vf-look-mini" src={getLookThumbUrl(activeLook)} alt="" /> : <Icon name="face" />}
+            <Icon name={settings.recordAudio ? 'mic' : 'micOff'} />
           </button>
-        ) : null}
-        <button type="button" className={`vf-btn vf-bl2 fx ${trayOpen || filterId !== 'none' ? 'on' : ''}`} data-when="capture" aria-label="Bộ lọc" aria-pressed={trayOpen} onClick={openTray}>
-          <Icon name="filters" />
+        ) : (
+          <button
+            type="button"
+            className={`vf-btn vf-tl flash ${flashOn ? 'on' : ''}`}
+            data-when="capture"
+            aria-label="Đèn flash"
+            onClick={() => setFlashOn((v) => !v)}
+          >
+            <Icon name={flashOn ? 'bolt' : 'boltOff'} />
+          </button>
+        )}
+        <button
+          type="button"
+          className="vf-btn vf-tr zoom"
+          data-when="capture"
+          aria-label="Thu phóng"
+          onClick={() => { const z = zoom === 1 ? 2 : 1; setZoom(z); applyZoom(z); }}
+        >
+          {zoom}×
         </button>
-        <button type="button" className={`vf-btn vf-bc fit ${fitExpand ? 'on' : ''} ${trayOpen ? 'tucked' : ''}`} data-when="capture" aria-label="Đổi tỉ lệ khung ngắm" title="Vừa khung / Đầy khung" onClick={() => setFitExpand((v) => !v)}>
+        <button
+          type="button"
+          className={`vf-btn vf-bc fit ${fitExpand ? 'on' : ''}`}
+          data-when="capture"
+          aria-label="Đổi tỉ lệ khung ngắm"
+          title="Vừa khung / Đầy khung"
+          onClick={() => setFitExpand((v) => !v)}
+        >
           <Icon name={fitExpand ? 'shrink' : 'expand'} />
         </button>
-        {mode === 'photo' ? (
-          <button type="button" className={`vf-btn vf-br2 timer ${timerSec ? 'on' : ''} ${trayOpen ? 'tucked' : ''}`} data-when="capture" aria-label="Hẹn giờ chụp" title="Hẹn giờ chụp"
-            onClick={() => setTimerSec((s) => (s === 0 ? 3 : s === 3 ? 5 : s === 5 ? 10 : 0))}>
-            {timerSec ? `${timerSec}s` : <Icon name="timer" />}
+
+        {preview && !preview.video && looksEnabled && aiLooksEnabled ? (
+          <button
+            type="button"
+            className="vf-preview-ai-pill pressable"
+            data-when="preview"
+            onClick={openCameraLooks}
+          >
+            <Icon name="sparkles" /> Diện mạo AI
           </button>
         ) : null}
-        <button type="button" className={`vf-btn vf-br theme-btn ${settings.cameraTheme && settings.cameraTheme !== 'classic' ? 'on' : ''} ${trayOpen ? 'tucked' : ''}`} data-when="capture" aria-label="Chủ đề máy ảnh" title="Chủ đề máy ảnh" onClick={openCameraThemeSheet}>
-          <Icon name="palette" />
-        </button>
 
         <CaptionEditor preview={preview} preset={preset} placeholder={placeholder} captionRef={captionRef}
           onCaptionInput={onCaptionInput} musicPlaying={previewMusicPlaying} onToggleMusic={togglePreviewMusic} />
       </div>
 
-      {boothEnabled ? (
-        <div className="cam-modes" data-when="capture" role="tablist" aria-label="Chế độ chụp">
-          <button type="button" role="tab" aria-selected={mode === 'photo'} className={mode === 'photo' ? 'on' : ''} disabled={!!run} onClick={() => setMode('photo')}>ẢNH</button>
-          <button type="button" role="tab" aria-selected={mode === 'booth'} className={mode === 'booth' ? 'on' : ''} disabled={!!run} onClick={() => { setMode('booth'); loadBoothEditor().catch(() => {}); }}>PHOTOBOOTH</button>
+      {/* Minimalist mode pills below viewfinder — zero filter/theme clutter */}
+      {(boothEnabled || looksEnabled) ? (
+        <div className="cam-tool-strip" data-when="capture" role="toolbar" aria-label="Chế độ máy ảnh">
+          {boothEnabled ? (
+            <button
+              type="button"
+              className={`cts-pill pressable ${mode === 'booth' ? 'on' : ''}`}
+              disabled={!!run}
+              onClick={() => {
+                const next = mode === 'booth' ? 'photo' : 'booth';
+                setMode(next);
+                if (next === 'booth') loadBoothEditor().catch(() => {});
+              }}
+            >
+              <Icon name="grid" />
+              <span>Photobooth</span>
+            </button>
+          ) : null}
+          {looksEnabled ? (
+            <button
+              type="button"
+              className={`cts-pill pressable ${activeLook ? 'on' : ''}`}
+              onClick={openCameraLooks}
+            >
+              {activeLook ? (
+                <img className="cts-look-thumb" src={getLookThumbUrl(activeLook)} alt="" />
+              ) : (
+                <Icon name={aiLooksEnabled ? 'sparkles' : 'face'} />
+              )}
+              <span>{activeLook ? activeLook.name : 'Diện mạo'}</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
+
       <div className="cam-controls" data-when="capture">
         <button type="button" className="cam-side cam-card-picker pressable" aria-label={mode === 'booth' ? 'Chọn 2–6 ảnh ghép Photobooth' : 'Chọn ảnh hoặc video từ thư viện'}
           onClick={() => (mode === 'booth' ? boothFileRef.current?.click() : fileRef.current?.click())}>
-          <span className="photo-stack-back" aria-hidden="true" />
+          <span className="photo-stack-back" aria-hidden="true">
+            {(secondLatest?.image || latest?.image) ? <img src={thumb(secondLatest?.image || latest?.image, 128)} alt="" /> : null}
+          </span>
           <span className="photo-stack-front">
             {latest?.image ? <img src={thumb(latest.image, 128)} alt="" /> : <Icon name="gallery" />}
           </span>
@@ -1227,7 +1110,7 @@ export function CameraPage({ active, latest, onPreviewChange, onPosted, onOpenHi
         <ErrorBoundary inline title="Không mở được trình chỉnh sửa Photobooth" onClose={() => setEditor(false)}>
           <Suspense fallback={<div className="booth-editor force-dark in booth-loading-screen"><Spinner size="lg" /></div>}>
           <PhotoboothEditor shots={boothShots} takenAt={boothRef.current.takenAt}
-            initialFilter={boothLook?.filter ?? filterId} initialAmount={boothLook?.amount ?? filterAmount}
+            initialFilter={boothLook?.filter ?? 'none'} initialAmount={boothLook?.amount ?? 1}
             options={boothStyle} onOptions={setBoothStyle} onShots={setBoothShots} onLook={onBoothLook}
             onRetake={onBoothRetake} onDiscard={() => { setBoothShots(null); setBoothLook(null); }}
             onClose={() => setEditor(false)} onPost={onBoothPost} />

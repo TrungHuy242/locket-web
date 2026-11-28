@@ -9,10 +9,10 @@ import { Button } from '../../ui/kit.jsx';
 import { ui } from '../../ui/overlays.jsx';
 
 const CAT_BADGES = {
-  gold_request: { label: '👑 Yêu cầu Locket Gold', tone: 'gold' },
-  bug: { label: '🐛 Báo cáo sự cố', tone: 'banned' },
-  suggestion: { label: '💡 Đề xuất cải tiến', tone: 'wl' },
-  feature: { label: '✨ Yêu cầu tính năng', tone: 'online' },
+  gold_request: { label: 'Yêu cầu Locket Gold', tone: 'gold', icon: 'crown' },
+  bug: { label: 'Báo cáo sự cố', tone: 'banned', icon: 'alertCircleFill' },
+  suggestion: { label: 'Đề xuất cải tiến', tone: 'wl', icon: 'chatPlusFill' },
+  feature: { label: 'Yêu cầu tính năng', tone: 'online', icon: 'sparkles' },
 };
 
 export function AdminFeedback({ onChanged, onOpenUser }) {
@@ -47,7 +47,7 @@ export function AdminFeedback({ onChanged, onOpenUser }) {
     try {
       await api.admin.toggleUserGold(item.uid, true, 'Duyệt từ Hộp thư yêu cầu Gold');
       await api.admin.updateFeedback(item.id, { status: 'resolved', adminNote: notes[item.id] ?? (item.adminNote || 'Đã duyệt cấp Locket Gold VIP') });
-      ui.success(`👑 Đã cấp Locket Gold VIP cho ${item.name || item.username || item.uid}!`);
+      ui.success(`Đã cấp Locket Gold VIP cho ${item.name || item.username || item.uid}!`);
       await load();
       onChanged?.();
     } catch (err) {
@@ -137,13 +137,13 @@ export function AdminFeedback({ onChanged, onOpenUser }) {
                 Chờ xử lý <span className="cnt">{counts.open}</span>
               </button>
               <button type="button" className={`adm-chip ${category === 'gold_request' ? 'on' : ''}`} onClick={() => setCategory(category === 'gold_request' ? 'all' : 'gold_request')}>
-                👑 Xin cấp Gold <span className="cnt">{counts.gold_request}</span>
+                Xin cấp Gold <span className="cnt">{counts.gold_request}</span>
               </button>
               <button type="button" className={`adm-chip ${category === 'bug' ? 'on' : ''}`} onClick={() => setCategory(category === 'bug' ? 'all' : 'bug')}>
-                🐛 Báo lỗi <span className="cnt">{counts.bug}</span>
+                Báo lỗi <span className="cnt">{counts.bug}</span>
               </button>
               <button type="button" className={`adm-chip ${category === 'suggestion' ? 'on' : ''}`} onClick={() => setCategory(category === 'suggestion' ? 'all' : 'suggestion')}>
-                ✨ Đề xuất <span className="cnt">{counts.suggestion}</span>
+                Đề xuất <span className="cnt">{counts.suggestion}</span>
               </button>
             </div>
           </div>
@@ -172,7 +172,7 @@ export function AdminFeedback({ onChanged, onOpenUser }) {
                         <div className="adm-user-name">
                           <span>{item.name || item.username || 'Người dùng'}</span>
                           <span className={`adm-tag ${badge.tone}`}>{badge.label}</span>
-                          {item.isGold ? <span className="adm-tag gold">👑 Đang có Gold</span> : null}
+                          {item.isGold ? <span className="adm-tag gold">Đang có Gold</span> : null}
                           <span className={`adm-tag ${item.status === 'open' ? 'info' : 'online'}`}>
                             {item.status === 'open' ? '● Chờ xử lý' : '✓ Đã giải quyết'}
                           </span>
@@ -218,8 +218,8 @@ export function AdminFeedback({ onChanged, onOpenUser }) {
 
                   <div className="adm-fb-actions">
                     {!item.isGold && item.uid ? (
-                      <Button variant="primary" size="sm" loading={busy} onClick={() => grantGoldAndResolve(item)}>
-                        👑 Duyệt cấp Locket Gold
+                      <Button variant="primary" size="sm" icon="crown" loading={busy} onClick={() => grantGoldAndResolve(item)}>
+                        Duyệt cấp Locket Gold
                       </Button>
                     ) : null}
                     <Button variant={item.status === 'open' ? 'tinted' : 'secondary'} size="sm" loading={busy} onClick={() => toggleStatus(item)}>

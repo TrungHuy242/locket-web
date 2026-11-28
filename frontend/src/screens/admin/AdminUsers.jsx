@@ -12,7 +12,7 @@ const FILTERS = [
   ['all', 'Tất cả'],
   ['online', 'Đang online'],
   ['today', 'Mới hôm nay'],
-  ['gold', '👑 VIP Gold'],
+  ['gold', 'VIP Gold'],
   ['whitelist', 'Whitelist'],
   ['banned', 'Đã chặn'],
 ];
@@ -97,7 +97,7 @@ export function AdminUsers({ navIntent, onChanged }) {
     try {
       const next = !u.isGold;
       await api.admin.toggleUserGold(u.uid, next);
-      ui.success(next ? `👑 Đã cấp Locket Gold VIP cho ${u.name}` : `Đã thu hồi Locket Gold của ${u.name}`);
+      ui.success(next ? `Đã cấp Locket Gold VIP cho ${u.name}` : `Đã thu hồi Locket Gold của ${u.name}`);
       await load();
       onChanged?.();
     } catch (err) {
@@ -195,7 +195,7 @@ export function AdminUsers({ navIntent, onChanged }) {
                       <span>{u.name}</span>
                       {u.online ? <span className="adm-tag online">● Online</span> : null}
                       {u.isAdmin ? <span className="adm-tag admin">Chủ sở hữu</span> : null}
-                      {u.isGold ? <span className="adm-tag gold">👑 Gold VIP</span> : null}
+                      {u.isGold ? <span className="adm-tag gold">Gold VIP</span> : null}
                       {u.whitelisted ? <span className="adm-tag wl">Whitelist</span> : null}
                       {u.banned ? <span className="adm-tag banned">Đã chặn</span> : null}
                     </div>
@@ -223,10 +223,11 @@ export function AdminUsers({ navIntent, onChanged }) {
                       <Button
                         variant={u.isGold ? 'primary' : 'secondary'}
                         size="sm"
+                        icon="crown"
                         loading={busy}
                         onClick={(e) => quickToggleGold(e, u)}
                       >
-                        {u.isGold ? '👑 VIP Gold' : '+ Cấp Gold'}
+                        {u.isGold ? 'VIP Gold' : '+ Cấp Gold'}
                       </Button>
                     ) : null}
                     {!u.isAdmin ? (

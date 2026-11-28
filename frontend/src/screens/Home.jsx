@@ -109,8 +109,8 @@ export function Home({ under }) {
   const notifUnread = useApp((s) => s.notifUnread);
   const chatEnabled = useSiteConfig((s) => s.features.chat) || isAdmin;
   const settings = useSettings();
-  const hasGold = !!(user?.gold?.active || isAdmin);
-  const showGoldBadge = hasGold && settings.goldBadge !== false;
+  const hasGold = !!(user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
   const camTheme = getCameraTheme(settings.cameraTheme, hasGold);
   const section = useSection();
   const covered = !!section;
@@ -311,6 +311,7 @@ export function Home({ under }) {
   useEffect(() => { keepIdRef.current = current?.id ?? null; }, [current]);
 
   useEffect(() => { appStore.set({ homeView: index === 0 ? 'camera' : 'feed' }); }, [index]);
+  useEffect(() => { appStore.set({ moments }); }, [moments]);
   useEffect(() => { if (index > 0 && index >= visible.length - 3) loadMore(); }, [index, visible.length, loadMore]);
 
   // desktop: drag with the mouse to page, the way a finger swipes on the phone
@@ -588,7 +589,7 @@ export function Home({ under }) {
         </div>
       ) : null}
       <div className="pager" ref={pagerRef} onScroll={onScroll} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-        <CameraPage active={index === 0 && !covered} latest={moments[0]} onPreviewChange={setPreviewing} onPosted={onPosted} onOpenHistory={() => goTo(1)} />
+        <CameraPage active={index === 0 && !covered} latest={moments[0]} secondLatest={moments[1]} onPreviewChange={setPreviewing} onPosted={onPosted} onOpenHistory={() => goTo(1)} />
         {visible.length
           ? visible.map((m, i) => (
             Math.abs(i + 1 - index) <= 2 ? (
@@ -611,7 +612,7 @@ export function Home({ under }) {
           <button type="button" className="pill pill-friends" onClick={openFriends}><Icon name="people" />{friends.length ? `${friends.length} người bạn` : 'Thêm bạn bè'}</button>
           <button type="button" className="pill pill-filter" onClick={(e) => openFilter(e.currentTarget)}>{filterLabel}<Icon name="chevDown" /></button>
         </div>
-        <button type="button" data-act="profile" className="topbar-avatar-btn pressable" aria-label="Hồ sơ" onClick={() => nav.openRoot('profile', {}, 'right')}>
+        <button type="button" data-act="profile" className="topbar-avatar-btn pressable" aria-label="Hồ sơ" onClick={() => nav.openRoot('profile')}>
           <Avatar user={user} goldBadge={showGoldBadge} />
         </button>
       </header>
@@ -646,7 +647,7 @@ export function Home({ under }) {
         </form>
         {current?.mine ? (
           <button type="button" className="activity glass-activity pressable" onClick={() => openActivity(current)}>
-            <span className="act-spark" aria-hidden="true">✨</span>
+            <span className="act-spark" aria-hidden="true"><Icon name="sparkles" /></span>
             <span>Hoạt động</span>
             {views.length ? <span className="stack">{views.slice(0, 3).map((v) => <Avatar key={v.user.uid} user={v.user} />)}</span> : null}
             {activity[current.id]?.summary?.length ? <span className="act-emojis">{activity[current.id].summary.slice(0, 4).map((x) => x.emoji).join('')}</span> : null}

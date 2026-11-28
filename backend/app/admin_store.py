@@ -72,6 +72,7 @@ DEFAULT_ACCESS: dict = {
     "maxUsers": 0,
     "whitelist": [],
     "gold": {},
+    "badgePrefs": {},
     "banned": {},
     "invites": [],
 }
@@ -225,6 +226,14 @@ def _merge_access(raw: object) -> dict:
                 "email": str(info.get("email") or "").strip().lower()[:254],
             }
         base["gold"] = out_g
+    badge_prefs = raw.get("badgePrefs")
+    if isinstance(badge_prefs, dict):
+        out_bp = {}
+        for uid, val in badge_prefs.items():
+            u = str(uid or "").strip()[:64]
+            if u:
+                out_bp[u] = bool(val)
+        base["badgePrefs"] = out_bp
     banned = raw.get("banned")
     if isinstance(banned, dict):
         out_b = {}
@@ -294,6 +303,7 @@ class AdminStore:
         self._metrics: dict = _empty_metrics()
         self._site_config: dict = copy.deepcopy(DEFAULT_SITE_CONFIG)
         self._access: dict = copy.deepcopy(DEFAULT_ACCESS)
+        self._secrets: dict = {}
         self._feedback: list[dict] = []
         self._audit: deque[dict] = deque(maxlen=MAX_AUDIT_ENTRIES)
         self._active_seen: dict[str, float] = {}
@@ -322,6 +332,9 @@ class AdminStore:
     def _feedback_path(self) -> Path:
         return config.ADMIN_DIR / "feedback.json"
 
+    def _secrets_path(self) -> Path:
+        return config.ADMIN_DIR / "secrets.json"
+
     def _audit_path(self) -> Path:
         return config.ADMIN_DIR / "audit.jsonl"
 
@@ -342,6 +355,9 @@ class AdminStore:
 
             self._site_config = _merge_site_config(_read_json(self._site_config_path(), DEFAULT_SITE_CONFIG))
             self._access = _merge_access(_read_json(self._access_path(), DEFAULT_ACCESS))
+
+            raw_sec = _read_json(self._secrets_path(), {})
+            self._secrets = raw_sec if isinstance(raw_sec, dict) else {}
 
             raw_fb = _read_json(self._feedback_path(), [])
             self._feedback = [item for item in raw_fb if isinstance(item, dict) and item.get("id")][:MAX_FEEDBACK_ENTRIES] if isinstance(raw_fb, list) else []
@@ -618,7 +634,51 @@ class AdminStore:
         with self._lock:
             cfg = copy.deepcopy(self._site_config)
             cfg["inviteOnly"] = bool(self._access.get("inviteOnly", False))
+            g_key, _ = self.get_gemini_key()
+            cfg["aiLooksEnabled"] = bool(g_key) and bool(cfg["features"].get("cameraLooks", True))
             return cfg
+
+    def get_gemini_key(self) -> tuple[str, str]:
+        with self._lock:
+            stored = str(self._secrets.get("geminiApiKey") or "").strip()
+        if stored:
+            return stored, "admin"
+        env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if env_key:
+            return env_key, "env"
+        return "", "none"
+
+    def get_gemini_model(self) -> str:
+        with self._lock:
+            m = str(self._secrets.get("geminiModel") or "").strip()
+        return m or "gemini-2.5-flash-image"
+
+    def get_ai_config(self) -> dict:
+        key, source = self.get_gemini_key()
+        masked = f"{key[:4]}••••••••{key[-4:]}" if len(key) >= 10 else ("••••••••" if key else "")
+        return {
+            "configured": bool(key),
+            "hasKey": bool(key),
+            "source": source,
+            "maskedKey": masked,
+            "model": self.get_gemini_model(),
+        }
+
+    def set_ai_config(self, *, api_key: Optional[str] = None, model: Optional[str] = None, clear: bool = False, actor: str = "admin") -> dict:
+        with self._lock:
+            if clear:
+                self._secrets.pop("geminiApiKey", None)
+            elif api_key is not None and api_key.strip():
+                self._secrets["geminiApiKey"] = api_key.strip()[:256]
+            if model is not None and model.strip():
+                clean_m = re.sub(r"[^a-zA-Z0-9._-]", "", model.strip())[:80]
+                if clean_m:
+                    self._secrets["geminiModel"] = clean_m
+            _atomic_write_json(self._secrets_path(), self._secrets)
+            state_sync.mark_dirty(urgent=True)
+            res = self.get_ai_config()
+        self.append_audit(actor, "ai.config", detail="cleared" if clear else f"configured={res['configured']}, model={res['model']}")
+        return res
 
     def is_maintenance(self) -> bool:
         with self._lock:
@@ -829,11 +889,22 @@ class AdminStore:
                     return info
         return None
 
-    def gold_info(self, uid: Optional[str] = None, email: Optional[str] = None, *, is_admin: bool = False) -> dict:
+    def gold_info(
+        self,
+        uid: Optional[str] = None,
+        email: Optional[str] = None,
+        *,
+        is_admin: bool = False,
+        native_badge: Optional[str] = None,
+    ) -> dict:
         u = (uid or "").strip()
         e = (email or "").strip().lower()
         with self._lock:
+            if not e and u and u in self._users:
+                e = str((self._users.get(u) or {}).get("email") or "").strip().lower()
             entry = self._gold_entry_locked(u, e)
+            badge_prefs = self._access.get("badgePrefs") or {}
+            pref = badge_prefs.get(u) if u else None
             if entry is not None:
                 yr = entry.get("since") or (
                     str(datetime.fromtimestamp(entry["at"] / 1000.0, tz=VN_TZ).year) if entry.get("at") else str(datetime.now(tz=VN_TZ).year)
@@ -843,6 +914,7 @@ class AdminStore:
                     "since": yr,
                     "grantedAt": int(entry.get("at") or 0),
                     "tier": "owner" if (is_admin or config.is_admin_identity(u, e)) else "vip",
+                    "badgeVisible": True if pref is None else bool(pref),
                 }
             if is_admin or config.is_admin_identity(u, e):
                 return {
@@ -850,8 +922,59 @@ class AdminStore:
                     "since": str(datetime.now(tz=VN_TZ).year),
                     "grantedAt": 0,
                     "tier": "owner",
+                    "badgeVisible": True if pref is None else bool(pref),
                 }
-        return {"active": False, "since": "", "grantedAt": 0, "tier": "free"}
+            if native_badge == "locket_gold":
+                return {
+                    "active": True,
+                    "since": str(datetime.now(tz=VN_TZ).year),
+                    "grantedAt": 0,
+                    "tier": "native",
+                    "badgeVisible": True if pref is None else bool(pref),
+                }
+        return {"active": False, "since": "", "grantedAt": 0, "tier": "free", "badgeVisible": False}
+
+    def set_gold_badge_visible(self, uid: str, enabled: bool, email: str = "") -> bool:
+        u = (uid or "").strip()[:64]
+        if not u:
+            return bool(enabled)
+        with self._lock:
+            prefs = self._access.setdefault("badgePrefs", {})
+            prefs[u] = bool(enabled)
+            self._save_access_locked()
+        return bool(enabled)
+
+    def resolve_public_badge(
+        self,
+        uid: Optional[str] = None,
+        email: Optional[str] = None,
+        *,
+        is_admin: bool = False,
+        native_badge: Optional[str] = None,
+    ) -> tuple[Optional[str], str]:
+        """Return `(public_badge, gold_since)` visible to ALL users on the web app."""
+        info = self.gold_info(uid, email, is_admin=is_admin, native_badge=native_badge)
+        if info["active"]:
+            if info["badgeVisible"]:
+                return "locket_gold", info.get("since") or ""
+            return None, info.get("since") or ""
+        if isinstance(native_badge, str) and native_badge and native_badge != "locket_gold":
+            return native_badge, ""
+        return None, ""
+
+    def enrich_user_public(self, user: dict, *, is_admin: bool = False) -> dict:
+        """Attach resolved public `badge` and `goldSince` to a user profile dict without mutating input."""
+        if not isinstance(user, dict):
+            return user
+        uid = str(user.get("uid") or "").strip()
+        email = str(user.get("email") or "").strip().lower()
+        native = user.get("badge")
+        badge, since = self.resolve_public_badge(uid, email, is_admin=is_admin, native_badge=native)
+        out = dict(user)
+        out["badge"] = badge
+        if badge == "locket_gold" and since:
+            out["goldSince"] = since
+        return out
 
     def set_user_gold(self, uid: str, enabled: bool, actor: str, email: str = "", note: str = "") -> dict:
         u = (uid or "").strip()

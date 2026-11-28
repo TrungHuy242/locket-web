@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { api } from '../api.js';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { SkeletonBubbles, SkeletonGrid, SkeletonList, StateView } from '../ui/kit.jsx';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { ago, clock, fullDate, isDesktop, thumb } from '../lib/format.js';
 import { MomentVideo } from './MomentPage.jsx';
@@ -94,7 +94,7 @@ export function ChatList({ view }) {
           {shownRows.map((c) => (
             <button type="button" key={c.id} className={`conv ${c.unread ? 'unread' : ''} ${peer?.uid === c.peer.uid ? 'sel' : ''}`} onClick={() => open(c.peer)}>
               <Avatar user={c.peer} />
-              <div className="grow"><b>{c.peer.name}<span>{ago(c.lastAt)}</span></b><p>{c.lastMine ? 'Bạn: ' : ''}{c.lastText || 'Đã gửi một khoảnh khắc'}</p></div>
+              <div className="grow"><b><span className="name-with-badge">{c.peer.name}<GoldBadgeMark user={c.peer} size={15} /></span><span>{ago(c.lastAt)}</span></b><p>{c.lastMine ? 'Bạn: ' : ''}{c.lastText || 'Đã gửi một khoảnh khắc'}</p></div>
               {c.unread ? <i className="dot" /> : null}
             </button>
           ))}
@@ -107,7 +107,7 @@ export function ChatList({ view }) {
               <div className="section-label">Bạn bè</div>
               {others.map((f) => (
                 <button type="button" key={f.uid} className={`conv ${peer?.uid === f.uid ? 'sel' : ''}`} onClick={() => open(f)}>
-                  <Avatar user={f} /><div className="grow"><b>{f.name}</b><p>Nhấn để nhắn tin</p></div><span className="chev"><Icon name="chevRight" /></span>
+                  <Avatar user={f} /><div className="grow"><b><span className="name-with-badge">{f.name}<GoldBadgeMark user={f} size={15} /></span></b><p>Nhấn để nhắn tin</p></div><span className="chev"><Icon name="chevRight" /></span>
                 </button>
               ))}
             </>
@@ -423,7 +423,7 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
         <button type="button" className="icon-btn bare pressable" data-back aria-label="Quay lại" onClick={onBack}><Icon name="chevLeft" /></button>
         <button type="button" className="peer-title" title="Xem hồ sơ" onClick={() => nav.push('friend', { uid: peer.uid, user: peer })}>
           <Avatar user={peer} />
-          <span className="peer-name">{peer.name}
+          <span className="peer-name"><span className="name-with-badge">{peer.name}<GoldBadgeMark user={peer} size={15} /></span>
             <small className={`live-state ${live}`}>{live === 'live' ? 'Trực tiếp' : live === 'connecting' ? 'Đang kết nối…' : 'Tự động cập nhật'}</small>
           </span>
         </button>

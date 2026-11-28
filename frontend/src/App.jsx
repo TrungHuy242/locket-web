@@ -94,12 +94,13 @@ function MaintenanceScreen({ onRetry }) {
 function Shell({ onSignOut }) {
   const stack = useNav();
   const live = stack.filter((v) => !v.closing);
-  // the page directly under the top one slides back a little, like iOS
+  // the page directly under the top one slides back or scales down into a stacked card, like iOS 18
   const underOf = (i) => {
     const above = stack.slice(i + 1).find((v) => !v.closing);
-    return above && above.from !== 'bottom' ? above.from : null;
+    if (!above) return null;
+    return above.from === 'bottom' ? 'sheet' : above.from;
   };
-  const homeUnder = live.length && live[0].from !== 'bottom' ? live[0].from : null;
+  const homeUnder = live.length ? (live[0].from === 'bottom' ? 'sheet' : live[0].from) : null;
   return (
     <>
       <Sidebar />

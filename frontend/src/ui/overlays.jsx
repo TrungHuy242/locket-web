@@ -55,8 +55,8 @@ export const ui = {
   actionSheet({ title = '', actions }) {
     return add({ kind: 'actions', title, actions }).done.then((i) => (i == null || i < 0 ? null : actions[i].value ?? i));
   },
-  sheet(render, { full = false } = {}) {
-    return add({ kind: 'sheet', render, full });
+  sheet(render, { full = false, className = '', style = null, hideGrab = false } = {}) {
+    return add({ kind: 'sheet', render, full, className, style, hideGrab });
   },
   popover(anchor, render, { align = 'center', above = false } = {}) {
     return add({ kind: 'popover', render, anchor, align, above });
@@ -93,11 +93,12 @@ function Backdrop({ item, transparent = false, dismissable = true }) {
   );
 }
 
-function Sheet({ item }) {
+function Sheet({ item, stackedUnder = false }) {
   const on = useEntered(item.closing);
   const node = useRef(null);
   const drag = useRef(null);
   const [dy, setDy] = useState(0);
+  const [dynStyle, setDynStyle] = useState(null);
   const begin = (e) => { e.currentTarget.setPointerCapture?.(e.pointerId); drag.current = { y: e.clientY }; };
   const move = (e) => { if (drag.current) setDy(Math.max(0, e.clientY - drag.current.y)); };
   const end = () => {
@@ -106,13 +107,21 @@ function Sheet({ item }) {
     if (dy > 110) item.close();
     setDy(0);
   };
+  const mergedStyle = {
+    ...(item.style || {}),
+    ...(dynStyle || {}),
+    ...(dy ? { transform: `translateY(${dy}px)` } : {}),
+  };
   return (
     <>
       <Backdrop item={item} />
-      <div ref={node} role="dialog" className={`sheet ${item.full ? 'full' : ''} ${on ? 'in' : ''} ${drag.current ? 'dragging' : ''}`}
-        style={dy ? { transform: `translateY(${dy}px)` } : undefined}>
-        <div className="sheet-grab" onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />
-        <div className="sheet-body">{item.render({ close: item.close })}</div>
+      <div ref={node} role="dialog"
+        className={`sheet ${item.full ? 'full' : ''} ${item.className || ''} ${stackedUnder ? 'stacked-under' : ''} ${on ? 'in' : ''} ${drag.current ? 'dragging' : ''}`}
+        style={Object.keys(mergedStyle).length ? mergedStyle : undefined}>
+        {item.hideGrab ? null : (
+          <div className="sheet-grab" onPointerDown={begin} onPointerMove={move} onPointerUp={end} onPointerCancel={end} />
+        )}
+        <div className="sheet-body">{item.render({ close: item.close, setSheetStyle: setDynStyle })}</div>
       </div>
     </>
   );
@@ -234,9 +243,12 @@ const KINDS = { sheet: Sheet, alert: Alert, actions: ActionSheet, popover: Popov
 export function Overlays() {
   const items = overlayStore.use((s) => s.items);
   const host = document.getElementById('layers');
+  const liveSheets = items.filter((x) => x.kind === 'sheet' && !x.closing);
+  const topSheetId = liveSheets.length ? liveSheets[liveSheets.length - 1].id : null;
   return createPortal(items.map((item) => {
     const Comp = KINDS[item.kind];
-    return <Comp key={item.id} item={item} />;
+    const stackedUnder = item.kind === 'sheet' && !item.closing && topSheetId != null && item.id !== topSheetId;
+    return <Comp key={item.id} item={item} stackedUnder={stackedUnder} />;
   }), host);
 }
 

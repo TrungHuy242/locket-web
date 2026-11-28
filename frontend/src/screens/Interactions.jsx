@@ -8,7 +8,7 @@
 //    it; those messages can be sent, unsent (own) and reacted to / un-reacted (friends').
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { ago, fullDate, isDesktop } from '../lib/format.js';
 import { EMOJI_PALETTE, appStore } from '../store.js';
@@ -92,7 +92,7 @@ function ActivityBody({ moment, close }) {
         reactions.length ? reactions.map((r, i) => (
           <div className="viewer-row" key={`${r.user.uid}-${r.createdAt}-${i}`}>
             <Avatar user={r.user} />
-            <div className="grow">{r.user.name}<small title={fullDate(r.createdAt)}>{ago(r.createdAt)}</small></div>
+            <div className="grow"><span className="name-with-badge">{r.user.name}<GoldBadgeMark user={r.user} size={14} /></span><small title={fullDate(r.createdAt)}>{ago(r.createdAt)}</small></div>
             <span className="emo pop">{r.emoji}</span>
           </div>
         )) : <div className="empty">Chưa ai thả cảm xúc cho khoảnh khắc này.</div>
@@ -101,7 +101,7 @@ function ActivityBody({ moment, close }) {
         viewers.length ? viewers.map((v) => (
           <div className="viewer-row" key={v.user.uid}>
             <Avatar user={v.user} />
-            <div className="grow">{v.user.name}<small title={fullDate(v.viewedAt)}>{v.viewedAt ? `Đã xem ${ago(v.viewedAt)}` : 'Đã xem'}</small></div>
+            <div className="grow"><span className="name-with-badge">{v.user.name}<GoldBadgeMark user={v.user} size={14} /></span><small title={fullDate(v.viewedAt)}>{v.viewedAt ? `Đã xem ${ago(v.viewedAt)}` : 'Đã xem'}</small></div>
             <span className="emo">{v.emoji}</span>
           </div>
         )) : <div className="empty">Chưa ai xem khoảnh khắc này.</div>
@@ -142,7 +142,7 @@ function CommentRow({ c, moment, onUnsend, onReact }) {
       <Avatar user={c.user} />
       <div className="comment-body">
         <div className="comment-head">
-          <b>{c.mine ? 'Bạn' : c.user.name}</b>
+          <b className="name-with-badge">{c.mine ? 'Bạn' : c.user.name}<GoldBadgeMark user={c.user} size={14} /></b>
           {moment.mine && c.mine ? <span className="to">→ {c.peer.firstName || c.peer.name}</span> : null}
           <small title={fullDate(c.createdAt)}>{c.pending ? 'Đang gửi…' : ago(c.createdAt)}</small>
         </div>
