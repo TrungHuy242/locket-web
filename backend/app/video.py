@@ -25,8 +25,8 @@ from . import cache, config
 from .providers.base import ProviderError
 
 LOCKET_MAX_BYTES = 6_291_455          # Firebase Storage rule on the locket-video bucket
-TARGET_BYTES = 5_600_000
-SIDE = 1080                           # Locket's own clips are 1080x1080
+TARGET_BYTES = 3_900_000              # keep normalized clips comfortably under 4 MB for fast upload
+SIDE = 720                            # fast 720x720 square H.264/AAC (< 0.5s ffmpeg transcode)
 MAX_SECONDS = 15
 
 _locks: dict = {}
@@ -69,7 +69,7 @@ def _run(cmd: list, timeout: int = 240) -> bool:
 
 def normalize_for_locket(source: Union[bytes, Path, str], mirror: bool = False,
                          start: float = 0.0, length: float = 0.0) -> bytes:
-    """Square 1080x1080 H.264/AAC MP4 with faststart, guaranteed under Locket's 6 MB limit.
+    """Square 720x720 H.264/AAC MP4 with ultrafast + fastdecode + faststart, kept under 4 MB.
     `source` may be raw bytes or a path on disk (preferred for large uploads so RAM stays low).
     `start` / `length` (seconds) cut a clip out of a longer video picked from the library."""
     exe = ffmpeg_path()
@@ -111,12 +111,17 @@ def normalize_for_locket(source: Union[bytes, Path, str], mirror: bool = False,
         if mirror:
             filters.append("hflip")
         seek = ["-ss", f"{start:.3f}"] if start else []
-        base = [exe, "-y", *seek, "-i", src, "-t", f"{duration:.3f}", "-vf", ",".join(filters), "-r", "30",
-                "-c:v", "libx264", "-threads", str(config.FFMPEG_THREADS), "-pix_fmt", "yuv420p", "-preset", "fast", "-movflags", "+faststart"]
+        base = [
+            exe, "-y", *seek, "-i", src, "-t", f"{duration:.3f}",
+            "-vf", ",".join(filters), "-r", "30",
+            "-c:v", "libx264", "-threads", str(config.FFMPEG_THREADS),
+            "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "fastdecode",
+            "-movflags", "+faststart",
+        ]
         audio = ["-c:a", "aac", "-b:a", "96k"] if info.get("audio") else ["-an"]
-        ok = _run(base + ["-crf", "21"] + audio + [dst])
+        ok = _run(base + ["-crf", "24"] + audio + [dst])
         if ok and os.path.getsize(dst) > TARGET_BYTES:
-            # too big for Locket: re-encode against a bitrate budget instead of a quality target
+            # keep output under 4 MB: re-encode against a bitrate budget instead of CRF
             kbps = max(300, int(TARGET_BYTES * 8 / max(duration, 1) / 1000) - (96 if info.get("audio") else 0))
             ok = _run(base + ["-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k"] + audio + [dst])
         if not ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:

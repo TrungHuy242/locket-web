@@ -21,10 +21,34 @@ import { drawRetroDateStamp, formatQuartzDate, getFilmPreset } from '../lib/film
 import { ASPECTS, defaultOptions, isSquareNative, loadStyle } from '../lib/boothConfig.js';
 import { playBeep, playShutter } from '../lib/boothAudio.js';
 import {
-  BOOTH_KEY, BOOTH_SIZE, CANVAS_RECORDING, CLIP_S, HOLD_MS, MAX_FILE_BYTES, MAX_RECORD_MS,
+  AUDIO_BITRATE, BOOTH_KEY, BOOTH_SIZE, CANVAS_RECORDING, CLIP_S, HOLD_MS, MAX_FILE_BYTES, MAX_RECORD_MS,
   PHOTO_SIZE, RING, SELF, VIDEO_BITRATE, VIDEO_SIZE,
   drawSquare, openClip, pickMime, readJSON, stillAt, toBlob,
 } from '../lib/cameraMedia.js';
+
+function buildClockwiseRoundedRectPath(w, h, borderRadius, strokeWidth = 4) {
+  const width = Math.max(40, w || 360);
+  const height = Math.max(40, h || 360);
+  const inset = strokeWidth / 2 + 0.5;
+  const x0 = inset;
+  const y0 = inset;
+  const x1 = width - inset;
+  const y1 = height - inset;
+  const r = Math.max(0, Math.min(Math.max(0, (borderRadius || 54) - inset), (x1 - x0) / 2, (y1 - y0) / 2));
+  const mx = width / 2;
+  return [
+    `M ${mx.toFixed(2)} ${y0.toFixed(2)}`,
+    `H ${(x1 - r).toFixed(2)}`,
+    `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)} ${(y0 + r).toFixed(2)}`,
+    `V ${(y1 - r).toFixed(2)}`,
+    `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${(x1 - r).toFixed(2)} ${y1.toFixed(2)}`,
+    `H ${(x0 + r).toFixed(2)}`,
+    `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x0.toFixed(2)} ${(y1 - r).toFixed(2)}`,
+    `V ${(y0 + r).toFixed(2)}`,
+    `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${(x0 + r).toFixed(2)} ${y0.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
 // the editor and its renderer (templates, stickers, export) are a separate chunk: loaded when a
 // photobooth is opened, prefetched as soon as the PHOTOBOOTH mode is picked
 const loadBoothEditor = () => import('./Photobooth.jsx');
@@ -62,8 +86,9 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const shotVideoRef = useRef(null);
   const flashRef = useRef(null);
   const ringRef = useRef(null);
-  const recDotRef = useRef(null);
+  const recBorderPathRef = useRef(null);
   const captionRef = useRef(null);
+  const [vfGeom, setVfGeom] = useState({ w: 360, h: 360, r: 54 });
   const fileRef = useRef(null);
   const boothFileRef = useRef(null);
   const shutterRef = useRef(null);
@@ -251,9 +276,36 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     };
   }, [applyZoom, flashZoomHud]);
 
+  useEffect(() => {
+    const el = vfRef.current;
+    if (!el) return undefined;
+    const syncGeom = () => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const cs = window.getComputedStyle(el);
+      const r = parseFloat(cs.borderTopLeftRadius) || 54;
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      setVfGeom((prev) => (prev.w === w && prev.h === h && prev.r === r ? prev : { w, h, r }));
+    };
+    syncGeom();
+    let ro = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(syncGeom);
+      ro.observe(el);
+    }
+    window.addEventListener('resize', syncGeom);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncGeom);
+    };
+  }, []);
+
   useEffect(() => () => {
     clearTimeout(focusTimerRef.current);
     clearTimeout(zoomToastRef.current);
+    cancelAnimationFrame(rec.current.rafId);
+    clearTimeout(rec.current.maxTimer);
   }, []);
 
   const start = useCallback(async ({ forceRestart = false, fromUserGesture = false } = {}) => {
@@ -1093,16 +1145,21 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   }, [activeLook, aiLooksEnabled, applyAiLook]);
 
   /* ------------------------------------------------ video */
-  const rec = useRef({ recorder: null, done: null, pressing: false, preparing: false, holdTimer: 0 });
+  const rec = useRef({ recorder: null, done: null, pressing: false, preparing: false, holdTimer: 0, rafId: 0, maxTimer: 0 });
 
   const stopRecording = useCallback(async () => {
     const r = rec.current;
     if (!r.recorder || r.recorder.state === 'inactive') return;
+    cancelAnimationFrame(r.rafId);
+    r.rafId = 0;
+    clearTimeout(r.maxTimer);
+    r.maxTimer = 0;
     const pending = r.done;
     r.recorder.stop();
     r.recorder = null;
     setRecording(false);
     if (ringRef.current) ringRef.current.style.strokeDashoffset = RING;
+    if (recBorderPathRef.current) recBorderPathRef.current.style.strokeDashoffset = '100';
     const result = await pending;
     if (result.ms < 700 || !result.video.size) { ui.warning('Giữ lâu hơn để quay video'); return; }
     enterPreview({ image: result.image, video: result.video, mirrorVideo: result.mirrorVideo, seconds: result.ms / 1000, audio: result.audio });
@@ -1141,12 +1198,20 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     const chunks = [];
     let recorder;
     try {
-      recorder = new MediaRecorder(out, { mimeType: mime, videoBitsPerSecond: VIDEO_BITRATE });
+      recorder = new MediaRecorder(out, {
+        mimeType: mime,
+        videoBitsPerSecond: VIDEO_BITRATE,
+        audioBitsPerSecond: AUDIO_BITRATE,
+      });
     } catch {
-      cameraManager.releaseMicStream(mic);
-      if (useCanvasRec) out.getTracks().forEach((t) => t.stop());
-      ui.error('Không khởi động được trình quay video');
-      return false;
+      try {
+        recorder = new MediaRecorder(out, { mimeType: mime, videoBitsPerSecond: VIDEO_BITRATE });
+      } catch {
+        cameraManager.releaseMicStream(mic);
+        if (useCanvasRec) out.getTracks().forEach((t) => t.stop());
+        ui.error('Không khởi động được trình quay video');
+        return false;
+      }
     }
     const r = rec.current;
     r.recorder = recorder;
@@ -1155,17 +1220,37 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     if (torch) c.track.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {});
     recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     const startedAt = performance.now();
-    // a timer (not rAF) drives frames so the recording keeps its frame rate when rAF is throttled
-    const timer = setInterval(() => {
+    // Canvas frames stay on a 30fps interval so recording keeps steady fps if rAF is throttled
+    const canvasTimer = useCanvasRec ? setInterval(paint, 1000 / 30) : 0;
+    // Direct DOM 60fps progress animation (strokeDashoffset 100 -> 0) without React setState per frame
+    if (recBorderPathRef.current) recBorderPathRef.current.style.strokeDashoffset = '100';
+    const tickProgress = () => {
+      if (r.recorder !== recorder || recorder.state === 'inactive') return;
       const elapsed = performance.now() - startedAt;
-      if (useCanvasRec) paint();
-      if (ringRef.current) ringRef.current.style.strokeDashoffset = RING * (1 - Math.min(1, elapsed / MAX_RECORD_MS));
-      if (recDotRef.current) recDotRef.current.textContent = `0:${String(Math.floor(elapsed / 1000)).padStart(2, '0')}`;
-      if (elapsed >= MAX_RECORD_MS) stopRecording();
-    }, 1000 / 30);
+      const frac = Math.min(1, Math.max(0, elapsed / MAX_RECORD_MS));
+      if (recBorderPathRef.current) {
+        recBorderPathRef.current.style.strokeDashoffset = String(100 * (1 - frac));
+      }
+      if (ringRef.current) {
+        ringRef.current.style.strokeDashoffset = String(RING * (1 - frac));
+      }
+      if (frac >= 1) {
+        stopRecording();
+        return;
+      }
+      r.rafId = requestAnimationFrame(tickProgress);
+    };
+    r.maxTimer = setTimeout(() => {
+      if (r.recorder === recorder && recorder.state !== 'inactive') stopRecording();
+    }, MAX_RECORD_MS + 40);
     r.done = new Promise((resolve) => {
       recorder.onstop = () => {
-        clearInterval(timer);
+        if (canvasTimer) clearInterval(canvasTimer);
+        cancelAnimationFrame(r.rafId);
+        r.rafId = 0;
+        clearTimeout(r.maxTimer);
+        r.maxTimer = 0;
+        if (recBorderPathRef.current) recBorderPathRef.current.style.strokeDashoffset = '100';
         if (torch) c.track?.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
         cameraManager.releaseMicStream(mic);
         if (useCanvasRec) out.getTracks().forEach((t) => t.stop());   // never stop the camera's own track
@@ -1177,8 +1262,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       };
     });
     recorder.start(250);
-    if (recDotRef.current) recDotRef.current.textContent = '0:00';
     setRecording(true);
+    r.rafId = requestAnimationFrame(tickProgress);
     vibrate(18);
     return true;
   }, [stopRecording, flashOn]);
@@ -1497,6 +1582,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     : '';
   const liveVideoFilter = [activeFilm.css, expFilter].filter(Boolean).join(' ');
   const zoomLabel = `${Number(zoom.toFixed(1))}×`;
+  const recBorderD = buildClockwiseRoundedRectPath(vfGeom.w, vfGeom.h, vfGeom.r, 4);
 
   return (
     <section className="page page-camera">
@@ -1504,7 +1590,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       <div className="cam-title" data-when="preview">Gửi đến...
         <button type="button" className="icon-btn pressable" aria-label="Lưu vào máy" onClick={async () => { await saveToDevice(); ui.success('Đã lưu vào máy'); }}><Icon name="download" /></button>
       </div>
-      <div ref={vfRef} className={`viewfinder ${mirrored ? 'mirror' : ''} ${switching ? 'switching' : ''} ${draggingFile ? 'dropping' : ''}`}
+      <div ref={vfRef} className={`viewfinder camera-viewfinder ${mirrored ? 'mirror' : ''} ${switching ? 'switching' : ''} ${draggingFile ? 'dropping' : ''}`}
         style={{ '--zoom': zoomScale }} onPointerUp={onViewfinderUp}
         onDragOver={(e) => { if (!preview && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); setDraggingFile(true); } }}
         onDragLeave={() => setDraggingFile(false)}
@@ -1679,7 +1765,22 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           </div>
         ) : null}
         <div ref={flashRef} className="flash-overlay" />
-        <div ref={recDotRef} className="rec-dot" hidden={!recording}>0:00</div>
+        <svg
+          className={`vf-rec-border ${recording ? 'active' : ''}`}
+          viewBox={`0 0 ${vfGeom.w} ${vfGeom.h}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path className="vf-rec-track" d={recBorderD} />
+          <path
+            ref={recBorderPathRef}
+            className="vf-rec-progress"
+            d={recBorderD}
+            pathLength="100"
+            strokeDasharray="100"
+            strokeDashoffset="100"
+          />
+        </svg>
 
         {/* 4 Clean Native Corner Buttons inside Viewfinder:
             Top-Left: Mic · Top-Right: Zoom 1x/2x · Bottom-Left: Flash · Bottom-Right: Creative Tools ✨ */}

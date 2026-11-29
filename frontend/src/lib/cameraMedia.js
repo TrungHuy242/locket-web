@@ -1,8 +1,9 @@
 // Media constants and canvas/video helpers shared by CameraPage.
 
 export const PHOTO_SIZE = 1020;
-export const VIDEO_SIZE = 1080;
-export const VIDEO_BITRATE = 8_000_000;
+export const VIDEO_SIZE = 720;
+export const VIDEO_BITRATE = 2_200_000;
+export const AUDIO_BITRATE = 96_000;
 export const MAX_RECORD_MS = 10000;
 export const CLIP_S = MAX_RECORD_MS / 1000;       // longest clip, recorded or cut from the library
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;  // server upload limit for library videos
@@ -25,8 +26,21 @@ export const readJSON = (key, fallback) => {
 
 export function pickMime() {
   if (!window.MediaRecorder) return null;
-  return ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
-    .find((m) => MediaRecorder.isTypeSupported(m)) || null;
+  const candidates = IS_IOS
+    ? [
+        'video/mp4;codecs=avc1',
+        'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+      ]
+    : [
+        'video/mp4;codecs=avc1',
+        'video/webm;codecs=vp8,opus',
+        'video/mp4',
+        'video/webm',
+      ];
+  return candidates.find((m) => MediaRecorder.isTypeSupported(m)) || null;
 }
 
 export function drawSquare(ctx, source, sw, sh, size, { mirror = false, zoomBy = 1 } = {}) {
