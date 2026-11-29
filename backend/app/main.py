@@ -326,6 +326,46 @@ class LoginBody(BaseModel):
     inviteCode: str = Field(default="", max_length=64)
 
 
+def _apply_gold_profile(
+    user: Optional[dict],
+    *,
+    uid: str,
+    email: str,
+    is_admin: bool,
+) -> dict:
+    """Attach unified 3-tier Locket Gold fields (`isGold`, `goldSource`, `gold`, `badge`, `goldSince`)."""
+    enriched = dict(user or {})
+    username = str(enriched.get("username") or "").strip()
+    native_badge = enriched.get("badge")
+    official_gold = bool(enriched.get("officialGold"))
+    official_since = str(enriched.get("officialGoldSince") or "")
+    gold = admin_store.gold_info(
+        uid,
+        email,
+        username=username,
+        is_admin=is_admin,
+        native_badge=native_badge,
+        official_gold=official_gold,
+        official_since=official_since,
+    )
+    pub_badge, pub_since = admin_store.resolve_public_badge(
+        uid,
+        email,
+        username=username,
+        is_admin=is_admin,
+        native_badge=native_badge,
+        official_gold=official_gold,
+        official_since=official_since,
+    )
+    enriched["gold"] = gold
+    enriched["isGold"] = bool(gold["active"])
+    enriched["goldSource"] = gold["source"]
+    enriched["badge"] = pub_badge
+    if pub_badge == "locket_gold" and pub_since:
+        enriched["goldSince"] = pub_since
+    return enriched
+
+
 @app.get("/api/session")
 def get_session(request: Request, response: Response):
     sid = request.cookies.get(config.COOKIE_NAME)
@@ -345,13 +385,7 @@ def get_session(request: Request, response: Response):
             return {"authenticated": False, "banned": True, "reason": ban.get("reason") or ""}
     if uid:
         admin_store.touch_user(uid, user_info=user, email=email)
-    enriched = dict(user or {})
-    gold = admin_store.gold_info(uid, email, is_admin=is_adm, native_badge=enriched.get("badge"))
-    enriched["gold"] = gold
-    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email, is_admin=is_adm, native_badge=enriched.get("badge"))
-    enriched["badge"] = pub_badge
-    if pub_badge == "locket_gold" and pub_since:
-        enriched["goldSince"] = pub_since
+    enriched = _apply_gold_profile(user, uid=uid, email=email, is_admin=is_adm)
     out = {"authenticated": True, "user": enriched}
     if is_adm:
         out["isAdmin"] = True
@@ -392,13 +426,7 @@ def login(body: LoginBody, request: Request, response: Response):
     _set_cookie(response, request, sid)
     client_ip = _client_ip(request)
     admin_store.record_login(user, email=email_clean, ip=client_ip, invited=used_invite)
-    enriched = dict(user or {})
-    gold = admin_store.gold_info(uid, email_clean, is_admin=is_adm, native_badge=enriched.get("badge"))
-    enriched["gold"] = gold
-    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email_clean, is_admin=is_adm, native_badge=enriched.get("badge"))
-    enriched["badge"] = pub_badge
-    if pub_badge == "locket_gold" and pub_since:
-        enriched["goldSince"] = pub_since
+    enriched = _apply_gold_profile(user, uid=uid, email=email_clean, is_admin=is_adm)
     out = {"authenticated": True, "user": enriched}
     if is_adm:
         out["isAdmin"] = True
@@ -452,13 +480,9 @@ def _enrich_me(user: dict, request: Request, provider: Provider) -> dict:
     uid = uid or str((user or {}).get("uid") or "")
     email = email or str((user or {}).get("email") or "")
     is_adm = _is_caller_admin(request, provider)
-    out = dict(user or {})
-    out["gold"] = admin_store.gold_info(uid, email, is_admin=is_adm, native_badge=out.get("badge"))
-    pub_badge, pub_since = admin_store.resolve_public_badge(uid, email, is_admin=is_adm, native_badge=out.get("badge"))
-    out["badge"] = pub_badge
-    if pub_badge == "locket_gold" and pub_since:
-        out["goldSince"] = pub_since
-    return out
+    if uid and isinstance(user, dict):
+        admin_store.touch_user(uid, user_info=user, email=email)
+    return _apply_gold_profile(user, uid=uid, email=email, is_admin=is_adm)
 
 
 def _with_public_badges(obj):
@@ -477,8 +501,21 @@ def _with_public_badges(obj):
 
 
 @app.get("/api/me")
-def me(request: Request, p: Provider = Depends(current)):
-    return _enrich_me(p.me(refresh=True), request, p)
+def me(request: Request, refresh: bool = True, p: Provider = Depends(current)):
+    return _enrich_me(p.me(refresh=refresh), request, p)
+
+
+@app.post("/api/me/gold/restore")
+def restore_gold_purchase(request: Request, p: Provider = Depends(current)):
+    """Force-refresh profile & Firestore subscription status from upstream Locket API ('Khôi phục đơn hàng')."""
+    enriched = _enrich_me(p.me(refresh=True), request, p)
+    return {
+        "ok": True,
+        "restored": bool(enriched.get("isGold")),
+        "isGold": bool(enriched.get("isGold")),
+        "goldSource": enriched.get("goldSource"),
+        "user": enriched,
+    }
 
 
 @app.patch("/api/me")

@@ -20,6 +20,7 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -63,9 +64,199 @@ __all__ = [
     "STORAGE",
     "THUMB_NAME",
     "LiveProvider",
+    "detect_official_gold",
     "proxied",
     "to_ms",
 ]
+
+
+_FREE_TIER_VALUES = frozenset({"", "free", "none", "null", "false", "0", "inactive", "expired", "canceled", "cancelled"})
+_ACTIVE_SUB_STATUSES = frozenset({"active", "trial", "trialing", "grace_period", "billing_retry", "subscribed", "valid", "paid"})
+
+
+def _unwrap_fs_val(raw):
+    """Convert a Firestore REST typed field value (`stringValue`, `booleanValue`, `mapValue`, etc.) into plain Python."""
+    if not isinstance(raw, dict):
+        return raw
+    if "booleanValue" in raw:
+        return bool(raw["booleanValue"])
+    if "stringValue" in raw:
+        return str(raw["stringValue"])
+    if "integerValue" in raw:
+        try:
+            return int(raw["integerValue"])
+        except (TypeError, ValueError):
+            return 0
+    if "doubleValue" in raw:
+        try:
+            return float(raw["doubleValue"])
+        except (TypeError, ValueError):
+            return 0.0
+    if "timestampValue" in raw:
+        return str(raw["timestampValue"])
+    if "nullValue" in raw:
+        return None
+    if "mapValue" in raw:
+        fields = (raw.get("mapValue") or {}).get("fields") or {}
+        return {k: _unwrap_fs_val(v) for k, v in fields.items()}
+    if "arrayValue" in raw:
+        vals = (raw.get("arrayValue") or {}).get("values") or []
+        return [_unwrap_fs_val(v) for v in vals]
+    return raw
+
+
+def _extract_year(val) -> str:
+    if not val:
+        return ""
+    if isinstance(val, int) and 2020 <= val <= 2100:
+        return str(val)
+    if isinstance(val, str) and val.strip().isdigit() and len(val.strip()) == 4:
+        return val.strip()
+    ms = to_ms(val)
+    if ms > 0:
+        try:
+            return str(datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).year)
+        except Exception:
+            return ""
+    return ""
+
+
+def _sub_is_active(sub, now_ms: int) -> tuple[bool, str]:
+    """Return `(is_active_gold, since_year)` from a Locket subscription / entitlement object, list, or string."""
+    if not sub:
+        return False, ""
+    if isinstance(sub, bool):
+        return sub, ""
+    if isinstance(sub, str):
+        low = sub.strip().lower()
+        if low in _FREE_TIER_VALUES:
+            return False, ""
+        return ("gold" in low or low in _ACTIVE_SUB_STATUSES), ""
+    if isinstance(sub, list):
+        for item in sub:
+            ok, yr = _sub_is_active(item, now_ms)
+            if ok:
+                return True, yr
+        return False, ""
+    if isinstance(sub, dict):
+        # Nested entitlement maps (e.g. RevenueCat-style {"locket_gold": {...}})
+        for key in ("locket_gold", "gold", "pro", "premium"):
+            if key in sub:
+                ok, yr = _sub_is_active(sub[key], now_ms)
+                if ok:
+                    return True, yr
+
+        since = (
+            _extract_year(sub.get("started_at"))
+            or _extract_year(sub.get("startedAt"))
+            or _extract_year(sub.get("purchase_date"))
+            or _extract_year(sub.get("purchaseDate"))
+            or _extract_year(sub.get("original_purchase_date"))
+            or _extract_year(sub.get("created_at"))
+            or _extract_year(sub.get("since"))
+        )
+
+        # Explicit expiration check if present
+        exp_raw = (
+            sub.get("expires_at")
+            or sub.get("expiresAt")
+            or sub.get("expiration_date")
+            or sub.get("expirationDate")
+            or sub.get("expires_date")
+        )
+        exp_ms = to_ms(exp_raw) if exp_raw else 0
+        if exp_ms and exp_ms < now_ms:
+            return False, ""
+
+        for bkey in ("active", "is_active", "isActive", "is_gold", "isGold", "entitled", "valid"):
+            if bkey in sub and sub[bkey] is not None:
+                if bool(sub[bkey]):
+                    return True, since
+                if bkey in ("active", "is_active", "isActive", "valid"):
+                    return False, ""
+
+        status = str(sub.get("status") or sub.get("state") or "").strip().lower()
+        if status in _ACTIVE_SUB_STATUSES:
+            return True, since
+        if status in _FREE_TIER_VALUES and status:
+            return False, ""
+
+        for skey in ("tier", "gold_tier", "goldTier", "product_id", "productId", "plan", "entitlement", "id"):
+            val = str(sub.get(skey) or "").strip().lower()
+            if val and val not in _FREE_TIER_VALUES and ("gold" in val or "locket" in val or "yearly" in val or "monthly" in val):
+                return True, since
+
+        if exp_ms and exp_ms >= now_ms:
+            return True, since
+    return False, ""
+
+
+def detect_official_gold(profile: Optional[dict], firestore_doc: Optional[dict] = None) -> tuple[bool, str]:
+    """Tier 1 Official Locket Gold detector.
+
+    Inspects both Locket's `fetchUserV2` profile dict and optional Firestore `users/{uid}` document
+    for official Gold indicators (`badge`, `is_gold`, `gold_tier`, `subscription`, `entitlements`, etc.).
+    Returns `(is_official_gold, since_year)`.
+    """
+    sources: list[dict] = []
+    if isinstance(profile, dict):
+        if isinstance(profile.get("user"), dict):
+            sources.append(profile["user"])
+        sources.append(profile)
+    if isinstance(firestore_doc, dict):
+        fields = firestore_doc.get("fields")
+        if isinstance(fields, dict):
+            sources.append({k: _unwrap_fs_val(v) for k, v in fields.items()})
+        else:
+            sources.append(firestore_doc)
+
+    now_ms = int(time.time() * 1000)
+    for src in sources:
+        if not isinstance(src, dict):
+            continue
+        since = (
+            _extract_year(src.get("gold_since"))
+            or _extract_year(src.get("goldSince"))
+            or _extract_year(src.get("subscription_started_at"))
+            or _extract_year(src.get("gold_started_at"))
+        )
+
+        # 1. Explicit badge field (e.g. badge="locket_gold")
+        badge = src.get("badge")
+        if isinstance(badge, str):
+            b_low = badge.strip().lower()
+            if b_low in ("locket_gold", "gold") or "locket_gold" in b_low:
+                return True, since
+
+        # 2. Explicit boolean flags (is_gold, has_gold, locket_gold, etc.)
+        for flag in ("is_gold", "isGold", "has_gold", "hasGold", "locket_gold", "locketGold", "is_locket_gold"):
+            val = src.get(flag)
+            if isinstance(val, bool) and val:
+                return True, since
+            if isinstance(val, dict):
+                ok, sub_yr = _sub_is_active(val, now_ms)
+                if ok:
+                    return True, since or sub_yr
+
+        # 3. Tier / plan strings (gold_tier, subscription_tier, membership_tier, plan)
+        for tkey in ("gold_tier", "goldTier", "subscription_tier", "subscriptionTier", "membership_tier", "plan"):
+            val = src.get(tkey)
+            if isinstance(val, str) and val.strip().lower() not in _FREE_TIER_VALUES:
+                return True, since
+            if isinstance(val, (int, float)) and val > 0:
+                return True, since
+
+        # 4. Subscription / entitlement objects or lists
+        for skey in ("subscription", "gold_subscription", "active_subscription", "subscriptions", "active_subscriptions", "entitlements", "celebrity"):
+            if skey not in src or not src[skey]:
+                continue
+            if skey == "celebrity":
+                continue
+            ok, sub_yr = _sub_is_active(src[skey], now_ms)
+            if ok:
+                return True, since or sub_yr
+
+    return False, ""
 
 
 class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Provider):
@@ -381,23 +572,47 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
                 break
         return docs
 
-    def _user_from_profile(self, profile: dict, uid: Optional[str] = None) -> dict:
-        profile = profile or {}
-        if isinstance(profile.get("user"), dict):
-            profile = profile["user"]
-        first = profile.get("first_name") or ""
-        last = profile.get("last_name") or ""
-        username = profile.get("username") or ""
-        badge = profile.get("badge")
-        return {
-            "uid": profile.get("uid") or uid or "",
+    def _fetch_firestore_user_doc(self, uid: str) -> Optional[dict]:
+        """Best-effort read of `users/{uid}` in Firestore to inspect official subscription / Gold fields."""
+        if not uid:
+            return None
+        try:
+            token = self._token()
+            res = self._http.get(
+                f"{FIRESTORE}/users/{uid}",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=4,
+            )
+            if res.status_code == 200:
+                data = res.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception as exc:
+            log.debug("Firestore user Gold check skipped for %s: %s", uid, exc)
+        return None
+
+    def _user_from_profile(self, profile: dict, uid: Optional[str] = None, firestore_doc: Optional[dict] = None) -> dict:
+        raw_profile = profile or {}
+        inner = raw_profile["user"] if isinstance(raw_profile.get("user"), dict) else raw_profile
+        first = inner.get("first_name") or ""
+        last = inner.get("last_name") or ""
+        username = inner.get("username") or ""
+        badge = inner.get("badge")
+        official_gold, official_since = detect_official_gold(raw_profile, firestore_doc)
+        norm_badge = badge if isinstance(badge, str) and badge else ("locket_gold" if official_gold else None)
+        out = {
+            "uid": inner.get("uid") or uid or "",
             "firstName": first,
             "lastName": last,
             "name": display_name(first, last, username),
             "username": username,
-            "avatar": proxied(profile.get("profile_picture_url")),
-            "badge": badge if isinstance(badge, str) and badge else None,
+            "avatar": proxied(inner.get("profile_picture_url")),
+            "badge": norm_badge,
+            "officialGold": bool(official_gold),
         }
+        if official_gold and official_since:
+            out["officialGoldSince"] = official_since
+        return out
 
     def _user(self, uid: str) -> dict:
         if not uid:
@@ -499,7 +714,13 @@ class LiveProvider(MomentsMixin, NotificationsMixin, FriendsMixin, ChatMixin, Pr
             if fallback:
                 return fallback
             raise ProviderError("Không kết nối được máy chủ Locket.", 502)
-        user = self._user_from_profile(profile, self.uid)
+        # Tier 1 Official Gold: if fetchUserV2 did not expose subscription fields directly,
+        # inspect the Firestore users/{uid} document on refresh (login, GET /api/me, Restore Purchase).
+        fs_doc = None
+        already_official, _ = detect_official_gold(profile)
+        if refresh and not already_official and self.uid:
+            fs_doc = self._fetch_firestore_user_doc(self.uid)
+        user = self._user_from_profile(profile, self.uid, firestore_doc=fs_doc)
         user["email"] = profile.get("email") or self.client.session.email
         user["birthdate"] = profile.get("birthdate")
         user["phone"] = profile.get("phone") or profile.get("phone_number") or ""

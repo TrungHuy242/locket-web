@@ -109,7 +109,7 @@ export function Home({ under }) {
   const notifUnread = useApp((s) => s.notifUnread);
   const chatEnabled = useSiteConfig((s) => s.features.chat) || isAdmin;
   const settings = useSettings();
-  const hasGold = !!(user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const hasGold = !!(user?.isGold || user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
   const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
   const camTheme = getCameraTheme(settings.cameraTheme, hasGold);
   const section = useSection();

@@ -87,6 +87,16 @@ def _csv_set(name: str, *, lower: bool = False) -> frozenset[str]:
     return frozenset(p for p in parts if p)
 
 
+def _gold_users_set(raw: str | None = None) -> frozenset[str]:
+    src = os.environ.get("LOCKET_GOLD_USERS", "") if raw is None else raw
+    out = []
+    for part in src.split(","):
+        token = part.strip().lstrip("@").strip().lower()
+        if token:
+            out.append(token)
+    return frozenset(out)
+
+
 # Owner / Admin dashboard configuration (via Render environment variables or local .env)
 ADMIN_COOKIE_NAME = "lk_admin"
 ADMIN_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
@@ -94,6 +104,8 @@ ADMIN_GATE_COOKIE = "lk_gate"
 ADMIN_GATE_MAX_AGE = 60 * 15
 ADMIN_EMAILS = _csv_set("LOCKET_ADMIN_EMAILS", lower=True)
 ADMIN_UIDS = _csv_set("LOCKET_ADMIN_UIDS", lower=False)
+# Tier 2 VIP Gold allowlist (comma-separated usernames or UIDs, case-insensitive)
+GOLD_USERS = _gold_users_set()
 ADMIN_PASSWORD = os.environ.get("LOCKET_ADMIN_PASSWORD", "").strip()
 # Optional secret portal slug (min 8 chars, e.g. LOCKET_ADMIN_PATH=cua-sau-9284 -> /p/cua-sau-9284).
 # When unset, NO public URL or password login exists: ONLY LOCKET_ADMIN_EMAILS/UIDS can access Admin.
@@ -105,6 +117,25 @@ def is_admin_identity(uid: str | None = None, email: str | None = None) -> bool:
         return True
     if email and str(email).strip().lower() in ADMIN_EMAILS:
         return True
+    return False
+
+
+def is_vip_gold_user(
+    uid: str | None = None,
+    username: str | None = None,
+    email: str | None = None,
+) -> bool:
+    """Tier 2 check: match uid, username (with or without @), or email against LOCKET_GOLD_USERS (case-insensitive)."""
+    raw_env = os.environ.get("LOCKET_GOLD_USERS")
+    candidates = GOLD_USERS if raw_env is None else (GOLD_USERS | _gold_users_set(raw_env))
+    if not candidates:
+        return False
+    for val in (uid, username, email):
+        if not val:
+            continue
+        cleaned = str(val).strip().lstrip("@").strip().lower()
+        if cleaned and cleaned in candidates:
+            return True
     return False
 
 

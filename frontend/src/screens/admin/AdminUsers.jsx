@@ -195,7 +195,11 @@ export function AdminUsers({ navIntent, onChanged }) {
                       <span>{u.name}</span>
                       {u.online ? <span className="adm-tag online">● Online</span> : null}
                       {u.isAdmin ? <span className="adm-tag admin">Chủ sở hữu</span> : null}
-                      {u.isGold ? <span className="adm-tag gold">Gold VIP</span> : null}
+                      {u.isGold ? (
+                        <span className="adm-tag gold">
+                          {u.goldSource === 'official' ? 'Gold Chính chủ' : u.goldSource === 'vip' ? 'Gold VIP Env' : 'Gold Admin'}
+                        </span>
+                      ) : null}
                       {u.whitelisted ? <span className="adm-tag wl">Whitelist</span> : null}
                       {u.banned ? <span className="adm-tag banned">Đã chặn</span> : null}
                     </div>

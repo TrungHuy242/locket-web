@@ -525,6 +525,10 @@ class AdminStore:
                 rec["email"] = str(user_info["email"]).strip().lower()[:254]
             if "avatar" in user_info and user_info["avatar"]:
                 rec["avatar"] = str(user_info["avatar"])[:600]
+            if "officialGold" in user_info:
+                rec["officialGold"] = bool(user_info.get("officialGold"))
+                if user_info.get("officialGoldSince"):
+                    rec["officialGoldSince"] = str(user_info["officialGoldSince"])[:12]
         rec["lastSeen"] = now_ms
         return rec
 
@@ -895,45 +899,92 @@ class AdminStore:
         uid: Optional[str] = None,
         email: Optional[str] = None,
         *,
+        username: Optional[str] = None,
         is_admin: bool = False,
         native_badge: Optional[str] = None,
+        official_gold: bool = False,
+        official_since: str = "",
     ) -> dict:
+        """3-tier Locket Gold priority resolver:
+        Tier 1 ('official'): Official Locket Gold detected from Locket API / Firestore.
+        Tier 2 ('vip'): Configured via LOCKET_GOLD_USERS env var (username/uid) or Owner Admin identity.
+        Tier 3 ('admin'): Manually granted by Admin inside Stealth Admin (persisted & HF AES-synced).
+        """
         u = (uid or "").strip()
         e = (email or "").strip().lower()
+        uname = (username or "").strip().lstrip("@")
         with self._lock:
-            if not e and u and u in self._users:
-                e = str((self._users.get(u) or {}).get("email") or "").strip().lower()
+            rec = self._users.get(u) if (u and u in self._users) else None
+            if rec:
+                if not e:
+                    e = str(rec.get("email") or "").strip().lower()
+                if not uname:
+                    uname = str(rec.get("username") or "").strip().lstrip("@")
+                if not official_gold and rec.get("officialGold"):
+                    official_gold = True
+                if not official_since and rec.get("officialGoldSince"):
+                    official_since = str(rec.get("officialGoldSince") or "")
             entry = self._gold_entry_locked(u, e)
             badge_prefs = self._access.get("badgePrefs") or {}
             pref = badge_prefs.get(u) if u else None
+
+            # Tier 1: Official Locket Gold from upstream Locket API / Firestore
+            badge_str = (native_badge or "").strip().lower() if isinstance(native_badge, str) else ""
+            has_official = bool(official_gold) or badge_str in ("locket_gold", "gold") or "locket_gold" in badge_str
+            if has_official:
+                yr = str(official_since or "").strip()[:12] or str(datetime.now(tz=VN_TZ).year)
+                return {
+                    "active": True,
+                    "isGold": True,
+                    "source": "official",
+                    "goldSource": "official",
+                    "since": yr,
+                    "grantedAt": 0,
+                    "tier": "native",
+                    "badgeVisible": True if pref is None else bool(pref),
+                }
+
+            # Tier 2: LOCKET_GOLD_USERS env allowlist or configured Admin identity
+            is_env_vip = config.is_vip_gold_user(uid=u, username=uname, email=e)
+            is_owner = bool(is_admin) or config.is_admin_identity(u, e)
+            if is_env_vip or is_owner:
+                return {
+                    "active": True,
+                    "isGold": True,
+                    "source": "vip",
+                    "goldSource": "vip",
+                    "since": str(datetime.now(tz=VN_TZ).year),
+                    "grantedAt": 0,
+                    "tier": "owner" if is_owner else "vip",
+                    "badgeVisible": True if pref is None else bool(pref),
+                }
+
+            # Tier 3: Manually granted by Admin in Stealth Admin (stored in access.json -> AES HF sync)
             if entry is not None:
                 yr = entry.get("since") or (
                     str(datetime.fromtimestamp(entry["at"] / 1000.0, tz=VN_TZ).year) if entry.get("at") else str(datetime.now(tz=VN_TZ).year)
                 )
                 return {
                     "active": True,
+                    "isGold": True,
+                    "source": "admin",
+                    "goldSource": "admin",
                     "since": yr,
                     "grantedAt": int(entry.get("at") or 0),
-                    "tier": "owner" if (is_admin or config.is_admin_identity(u, e)) else "vip",
+                    "tier": "vip",
                     "badgeVisible": True if pref is None else bool(pref),
                 }
-            if is_admin or config.is_admin_identity(u, e):
-                return {
-                    "active": True,
-                    "since": str(datetime.now(tz=VN_TZ).year),
-                    "grantedAt": 0,
-                    "tier": "owner",
-                    "badgeVisible": True if pref is None else bool(pref),
-                }
-            if native_badge == "locket_gold":
-                return {
-                    "active": True,
-                    "since": str(datetime.now(tz=VN_TZ).year),
-                    "grantedAt": 0,
-                    "tier": "native",
-                    "badgeVisible": True if pref is None else bool(pref),
-                }
-        return {"active": False, "since": "", "grantedAt": 0, "tier": "free", "badgeVisible": False}
+
+        return {
+            "active": False,
+            "isGold": False,
+            "source": None,
+            "goldSource": None,
+            "since": "",
+            "grantedAt": 0,
+            "tier": "free",
+            "badgeVisible": False,
+        }
 
     def set_gold_badge_visible(self, uid: str, enabled: bool, email: str = "") -> bool:
         u = (uid or "").strip()[:64]
@@ -950,11 +1001,22 @@ class AdminStore:
         uid: Optional[str] = None,
         email: Optional[str] = None,
         *,
+        username: Optional[str] = None,
         is_admin: bool = False,
         native_badge: Optional[str] = None,
+        official_gold: bool = False,
+        official_since: str = "",
     ) -> tuple[Optional[str], str]:
         """Return `(public_badge, gold_since)` visible to ALL users on the web app."""
-        info = self.gold_info(uid, email, is_admin=is_admin, native_badge=native_badge)
+        info = self.gold_info(
+            uid,
+            email,
+            username=username,
+            is_admin=is_admin,
+            native_badge=native_badge,
+            official_gold=official_gold,
+            official_since=official_since,
+        )
         if info["active"]:
             if info["badgeVisible"]:
                 return "locket_gold", info.get("since") or ""
@@ -969,8 +1031,19 @@ class AdminStore:
             return user
         uid = str(user.get("uid") or "").strip()
         email = str(user.get("email") or "").strip().lower()
+        username = str(user.get("username") or "").strip()
         native = user.get("badge")
-        badge, since = self.resolve_public_badge(uid, email, is_admin=is_admin, native_badge=native)
+        official = bool(user.get("officialGold"))
+        official_since = str(user.get("officialGoldSince") or "")
+        badge, since = self.resolve_public_badge(
+            uid,
+            email,
+            username=username,
+            is_admin=is_admin,
+            native_badge=native,
+            official_gold=official,
+            official_since=official_since,
+        )
         out = dict(user)
         out["badge"] = badge
         if badge == "locket_gold" and since:
@@ -986,6 +1059,7 @@ class AdminStore:
         with self._lock:
             rec = self._users.get(u) or {}
             em = (email or rec.get("email") or "").strip().lower()
+            uname = str(rec.get("username") or "").strip()
             gold_map = self._access.setdefault("gold", {})
             if enabled:
                 prev = gold_map.get(u) or {}
@@ -1002,7 +1076,7 @@ class AdminStore:
                     for k in [k for k, v in gold_map.items() if (v.get("email") or "").lower() == em]:
                         gold_map.pop(k, None)
             self._save_access_locked()
-            info = self.gold_info(u, em)
+            info = self.gold_info(u, em, username=uname)
             gold_count = len(self._access.get("gold") or {})
         self.append_audit(
             actor,
@@ -1010,7 +1084,12 @@ class AdminStore:
             target=em or u,
             detail=(note or "").strip()[:120] or ("Đã cấp Locket Gold VIP" if enabled else "Đã thu hồi Locket Gold"),
         )
-        return {"isGold": info["active"], "goldSince": info["since"], "goldCount": gold_count}
+        return {
+            "isGold": info["active"],
+            "goldSource": info["source"],
+            "goldSince": info["since"],
+            "goldCount": gold_count,
+        }
 
     def submit_feedback(
         self,
@@ -1062,8 +1141,9 @@ class AdminStore:
             raw_list = copy.deepcopy(self._feedback)
             rows = []
             for item in raw_list:
-                ginfo = self.gold_info(item.get("uid"), item.get("email"))
+                ginfo = self.gold_info(item.get("uid"), item.get("email"), username=item.get("username"))
                 item["isGold"] = ginfo["active"]
+                item["goldSource"] = ginfo["source"]
                 item["goldSince"] = ginfo["since"]
                 rows.append(item)
 
@@ -1118,8 +1198,9 @@ class AdminStore:
                         item["adminNote"] = str(admin_note).strip()[:300]
                     item["updatedAt"] = int(time.time() * 1000)
                     updated = copy.deepcopy(item)
-                    ginfo = self.gold_info(updated.get("uid"), updated.get("email"))
+                    ginfo = self.gold_info(updated.get("uid"), updated.get("email"), username=updated.get("username"))
                     updated["isGold"] = ginfo["active"]
+                    updated["goldSource"] = ginfo["source"]
                     updated["goldSince"] = ginfo["since"]
                     break
             if updated is not None:
@@ -1497,16 +1578,24 @@ class AdminStore:
                 online = seen_ts >= cutoff
                 slist = sess_by_uid.get(uid) or []
                 email = rec.get("email") or ""
+                username = rec.get("username") or ""
                 is_adm = config.is_admin_identity(uid, email)
                 is_wl = (uid in wl_set) or (bool(email) and email.lower() in wl_set)
                 g_entry = self._gold_entry_locked(uid, email)
-                g_info = self.gold_info(uid, email, is_admin=is_adm)
+                g_info = self.gold_info(
+                    uid,
+                    email,
+                    username=username,
+                    is_admin=is_adm,
+                    official_gold=bool(rec.get("officialGold")),
+                    official_since=str(rec.get("officialGoldSince") or ""),
+                )
                 first_seen = int(rec.get("firstSeen") or 0)
                 is_new_today = bool(first_seen and _today_key(first_seen / 1000.0) == today)
                 rows.append({
                     "uid": uid,
-                    "name": rec.get("name") or rec.get("username") or (email.split("@")[0] if email else uid[:12]),
-                    "username": rec.get("username") or "",
+                    "name": rec.get("name") or username or (email.split("@")[0] if email else uid[:12]),
+                    "username": username,
                     "email": email,
                     "avatar": rec.get("avatar"),
                     "firstSeen": first_seen,
@@ -1530,6 +1619,7 @@ class AdminStore:
                     "invited": bool(rec.get("invited")),
                     "whitelisted": is_wl,
                     "isGold": g_info["active"],
+                    "goldSource": g_info["source"],
                     "goldSince": g_info["since"],
                     "goldTier": g_info["tier"],
                     "goldNote": str((g_entry or {}).get("note") or ""),

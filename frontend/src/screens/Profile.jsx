@@ -20,7 +20,7 @@ import {
   openCameraThemeSheet,
   openFeedbackSheet,
   openLocketGoldSheet,
-  useHasGold,
+  useGoldStatus,
 } from './profile/GoldSheets.jsx';
 import {
   openBirthdateSheet,
@@ -79,7 +79,7 @@ export function Profile({ view }) {
   const isAdmin = useApp((s) => s.isAdmin);
   const friendCount = useApp((s) => s.friends.length);
   const settings = useSettings();
-  const hasGold = useHasGold();
+  const { isGold: hasGold, goldSource, statusLabel: goldStatusLabel } = useGoldStatus();
   const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
   const fileRef = useRef(null);
 
@@ -213,7 +213,12 @@ export function Profile({ view }) {
         <button type="button" className={`locket-gold-banner pressable ${hasGold ? 'active' : ''}`} onClick={() => openLocketGoldSheet()}>
           <span className="lgb-emblem"><GoldHeart3D size={30} /></span>
           <span className="lgb-body">
-            <b>Locket Gold</b>
+            <span className="lgb-title-row">
+              <b>Locket Gold</b>
+              {hasGold && goldStatusLabel ? (
+                <span className={`lgb-status-tag src-${goldSource || 'admin'}`}>{goldStatusLabel}</span>
+              ) : null}
+            </span>
             <small>{hasGold ? memberSince : 'Mở khóa huy hiệu, biểu tượng & chủ đề máy ảnh'}</small>
           </span>
           <span className="lgb-chev"><Icon name="chevRight" /></span>

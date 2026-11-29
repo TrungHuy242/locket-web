@@ -1204,6 +1204,136 @@ def test_feed_speed_direct_cdn_thumb_alias_and_prewarm(isolated_data, monkeypatc
     assert fetch_count == 1
 
 
+def test_three_tier_gold_activation_priority_and_restore(isolated_data, monkeypatch):
+    _reset_admin_limits()
+    from backend.app.providers.live import detect_official_gold
+
+    # 1. Tier 1 official detector covers SDK profile fields AND Firestore REST typed fields
+    assert detect_official_gold({"badge": "locket_gold"})[0] is True
+    assert detect_official_gold({"is_gold": True})[0] is True
+    assert detect_official_gold({"gold_tier": "yearly"})[0] is True
+    ok_sub, yr_sub = detect_official_gold({
+        "subscription": {"active": True, "product_id": "locket_gold_annual", "started_at": "2025-05-01T00:00:00Z"},
+    })
+    assert ok_sub is True and yr_sub == "2025"
+    # Expired subscription must NOT grant official Gold
+    assert detect_official_gold({"subscription": {"expires_at": "2020-01-01T00:00:00Z"}})[0] is False
+    # Firestore users/{uid} document fallback
+    fs_doc = {
+        "fields": {
+            "subscription": {
+                "mapValue": {
+                    "fields": {
+                        "status": {"stringValue": "active"},
+                        "started_at": {"timestampValue": "2024-09-10T00:00:00Z"},
+                    },
+                },
+            },
+        },
+    }
+    ok_fs, yr_fs = detect_official_gold({"first_name": "An"}, fs_doc)
+    assert ok_fs is True and yr_fs == "2024"
+
+    # Setup Admin + Tier 2 LOCKET_GOLD_USERS env var (mixed case, @ prefix, whitespace)
+    monkeypatch.setattr(config, "ADMIN_PATH", "portal-3tier-gold")
+    monkeypatch.setattr(config, "ADMIN_PASSWORD", "tierpass")
+    monkeypatch.setattr(config, "ADMIN_EMAILS", frozenset({"owner@example.com"}))
+    monkeypatch.setattr(config, "ADMIN_UIDS", frozenset({"uid_owner"}))
+    monkeypatch.setattr(config, "GOLD_USERS", frozenset())
+    monkeypatch.setenv("LOCKET_GOLD_USERS", " @VipUser , UID_ENV_99 ")
+
+    # Register users for each tier
+    sid_owner = main.store.new_id()
+    main.store.register(sid_owner, _MockUserProvider("uid_owner", "owner@example.com", "Huy", "trunghuy"))
+
+    sid_official = main.store.new_id()
+    prov_official = _MockUserProvider("uid_off1", "off@example.com", "Mai", "vipuser")  # also matches env!
+    prov_official._me["officialGold"] = True
+    prov_official._me["officialGoldSince"] = "2025"
+    main.store.register(sid_official, prov_official)
+
+    sid_env_name = main.store.new_id()
+    main.store.register(sid_env_name, _MockUserProvider("uid_env_name", "v1@example.com", "Nam", "VIPUSER"))
+
+    sid_env_uid = main.store.new_id()
+    main.store.register(sid_env_uid, _MockUserProvider("uid_env_99", "v2@example.com", "Linh", "linh99"))
+
+    sid_free = main.store.new_id()
+    prov_free = _MockUserProvider("uid_free1", "free@example.com", "Minh", "minhfree")
+    main.store.register(sid_free, prov_free)
+
+    c_owner = TestClient(main.app)
+    c_owner.cookies.set(config.COOKIE_NAME, sid_owner)
+    c_off = TestClient(main.app)
+    c_off.cookies.set(config.COOKIE_NAME, sid_official)
+    c_env1 = TestClient(main.app)
+    c_env1.cookies.set(config.COOKIE_NAME, sid_env_name)
+    c_env2 = TestClient(main.app)
+    c_env2.cookies.set(config.COOKIE_NAME, sid_env_uid)
+    c_free = TestClient(main.app)
+    c_free.cookies.set(config.COOKIE_NAME, sid_free)
+
+    # Tier 1 wins over Tier 2 & Tier 3 even when username is in LOCKET_GOLD_USERS
+    me_off = c_off.get("/api/me").json()
+    assert me_off["isGold"] is True
+    assert me_off["goldSource"] == "official"
+    assert me_off["badge"] == "locket_gold"
+    assert me_off["gold"]["since"] == "2025"
+
+    # Tier 2 matches username (case-insensitive, @ stripped) and UID without granting Admin access
+    me_env1 = c_env1.get("/api/me").json()
+    assert me_env1["isGold"] is True
+    assert me_env1["goldSource"] == "vip"
+    assert me_env1["badge"] == "locket_gold"
+    assert c_env1.get("/api/admin/overview").status_code == 404
+
+    me_env2 = c_env2.get("/api/me").json()
+    assert me_env2["isGold"] is True
+    assert me_env2["goldSource"] == "vip"
+    assert me_env2["badge"] == "locket_gold"
+
+    # Tier 2 public badge visible to friends automatically via enrich_user_public
+    pub_env = admin_store.enrich_user_public({"uid": "uid_env_name", "username": "vipuser", "name": "Nam", "badge": None})
+    assert pub_env["badge"] == "locket_gold"
+
+    # Tier 3: regular user starts non-Gold, sends request with uid & username, Admin grants -> goldSource="admin"
+    me_free0 = c_free.get("/api/me").json()
+    assert me_free0["isGold"] is False
+    assert me_free0["goldSource"] is None
+    assert me_free0["badge"] is None
+    assert c_free.post("/api/me/streak-restore", json={"tz": 420}, headers=HEADERS).status_code == 403
+
+    r_req = c_free.post(
+        "/api/feedback",
+        json={"category": "gold_request", "title": "Xin mở Gold", "message": "Mở giúp @minhfree nhé"},
+        headers=HEADERS,
+    )
+    assert r_req.status_code == 200
+    fb_items = c_owner.get("/api/admin/feedback", params={"category": "gold_request"}).json()["items"]
+    assert fb_items[0]["uid"] == "uid_free1" and fb_items[0]["username"] == "minhfree"
+
+    r_grant = c_owner.post("/api/admin/users/uid_free1/gold", json={"enabled": True}, headers=HEADERS)
+    assert r_grant.status_code == 200
+    assert r_grant.json()["isGold"] is True
+    assert r_grant.json()["goldSource"] == "admin"
+
+    # Restore purchase endpoint & /api/me reflect Tier 3 immediately and unlock Streak Restoration
+    r_restore = c_free.post("/api/me/gold/restore", headers=HEADERS)
+    assert r_restore.status_code == 200
+    assert r_restore.json()["restored"] is True
+    assert r_restore.json()["isGold"] is True
+    assert r_restore.json()["goldSource"] == "admin"
+    assert r_restore.json()["user"]["badge"] == "locket_gold"
+    assert c_free.post("/api/me/streak-restore", json={"tz": 420}, headers=HEADERS).status_code == 200
+
+    # Tier 1 upgrade: if user later buys Official Gold on iPhone, Restore Purchase upgrades goldSource -> "official"
+    prov_free._me["officialGold"] = True
+    r_restore2 = c_free.post("/api/me/gold/restore", headers=HEADERS)
+    assert r_restore2.status_code == 200
+    assert r_restore2.json()["goldSource"] == "official"
+
+
+
 
 
 

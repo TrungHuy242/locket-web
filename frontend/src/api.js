@@ -96,7 +96,8 @@ export const api = {
   ),
   logout: () => request('POST', '/api/auth/logout'),
 
-  me: () => request('GET', '/api/me'),
+  me: (refresh = true) => request('GET', refresh ? '/api/me?refresh=true' : '/api/me'),
+  restoreGoldPurchase: () => request('POST', '/api/me/gold/restore'),
   getPrefs: () => request('GET', '/api/me/prefs'),
   savePrefs: (patch) => request('PUT', '/api/me/prefs', patch),
   restoreStreak: (date = null) => request('POST', '/api/me/streak-restore', {

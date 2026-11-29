@@ -12,7 +12,7 @@ import { CAMERA_THEMES, formatEditionDate } from '../../lib/cameraThemes.js';
 import { thumb, vibrate } from '../../lib/format.js';
 import { Icon } from '../../lib/icons.jsx';
 import { getSettings, setSetting, useSettings } from '../../lib/settings.js';
-import { useApp } from '../../store.js';
+import { appStore, useApp } from '../../store.js';
 import { ui } from '../../ui/overlays.jsx';
 import {
   FourPointStarSvg,
@@ -22,10 +22,36 @@ import {
   ThemeSparkleField,
 } from '../camera/ThemeFrameOverlay.jsx';
 
-export function useHasGold() {
-  const isGold = useApp((s) => !!(s.user?.gold?.active || s.user?.badge === 'locket_gold'));
+export function getGoldSource(user, isAdmin = false) {
+  const src = user?.goldSource || user?.gold?.source || user?.gold?.goldSource || null;
+  if (src === 'official' || src === 'vip' || src === 'admin') return src;
+  if (user?.officialGold || user?.gold?.tier === 'native' || user?.badge === 'locket_gold') return 'official';
+  if (isAdmin || user?.gold?.tier === 'owner') return 'vip';
+  if (user?.isGold || user?.gold?.active) return 'admin';
+  return null;
+}
+
+export function getGoldStatusLabel(source) {
+  if (source === 'official') return 'Đã đồng bộ Locket Gold chính chủ';
+  if (source === 'vip') return 'Đặc quyền VIP Admin';
+  if (source === 'admin') return 'Đã kích hoạt bởi Admin';
+  return '';
+}
+
+export function useGoldStatus() {
+  const user = useApp((s) => s.user);
   const isAdmin = useApp((s) => !!s.isAdmin);
-  return isGold || isAdmin;
+  const isGold = !!(user?.isGold || user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const goldSource = isGold ? getGoldSource(user, isAdmin) : null;
+  return {
+    isGold,
+    goldSource,
+    statusLabel: getGoldStatusLabel(goldSource),
+  };
+}
+
+export function useHasGold() {
+  return useGoldStatus().isGold;
 }
 
 export function formatVnMemberSince(user) {
@@ -84,10 +110,13 @@ const FEEDBACK_CONFIG = {
 };
 
 export function FeedbackSheet({ category = 'suggestion', onClose }) {
+  const user = useApp((s) => s.user);
   const cfg = FEEDBACK_CONFIG[category] || FEEDBACK_CONFIG.suggestion;
   const [title, setTitle] = useState(category === 'gold_request' ? cfg.defaultSubject : '');
   const [message, setMessage] = useState(
-    category === 'gold_request' ? 'Chào Admin, cấp giúp tài khoản của mình quyền Locket Gold VIP nhé! Cảm ơn bạn nhiều.' : '',
+    category === 'gold_request'
+      ? `Chào Admin, cấp giúp tài khoản ${user?.username ? `@${user.username}` : (user?.name || 'của mình')} quyền Locket Gold nhé! Cảm ơn bạn nhiều.`
+      : '',
   );
   const [busy, setBusy] = useState(false);
 
@@ -105,6 +134,7 @@ export function FeedbackSheet({ category = 'suggestion', onClose }) {
           appIcon: st.appIcon || 'classic',
           cameraTheme: st.cameraTheme || 'classic',
           platform: navigator.platform || 'web',
+          screen: category === 'gold_request' ? 'locket_gold_sheet' : 'feedback',
         },
       });
       vibrate(15);
@@ -123,6 +153,12 @@ export function FeedbackSheet({ category = 'suggestion', onClose }) {
         <h2>{cfg.title}</h2>
         <p>{cfg.subtitle}</p>
       </div>
+      {category === 'gold_request' && user?.uid ? (
+        <div className="fb-identity-chip">
+          <span>Tài khoản gửi yêu cầu: <b>{user.username ? `@${user.username}` : (user.name || 'Bạn')}</b></span>
+          <code>UID: {user.uid.slice(0, 12)}{user.uid.length > 12 ? '…' : ''}</code>
+        </div>
+      ) : null}
       <form onSubmit={submit} className="fb-form">
         <label className="fb-field">
           <span>Tiêu đề</span>
@@ -308,11 +344,12 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
   const user = useApp((s) => s.user);
   const moments = useApp((s) => s.moments);
   const settings = useSettings();
-  const hasGold = useHasGold();
+  const { isGold: hasGold, goldSource, statusLabel } = useGoldStatus();
   const memberSince = formatVnMemberSince(user);
 
   const carouselRef = useRef(null);
   const [activeCard, setActiveCard] = useState(0);
+  const [restoring, setRestoring] = useState(false);
   const [previewBadgeOn, setPreviewBadgeOn] = useState(true);
   const [previewThemeId, setPreviewThemeId] = useState(() => (
     PREVIEW_THEME_IDS.includes(settings.cameraTheme) ? settings.cameraTheme : 'gold_luxe'
@@ -410,20 +447,54 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
     }
   };
 
+  const restorePurchase = async () => {
+    if (restoring) return;
+    setRestoring(true);
+    try {
+      const res = await api.restoreGoldPurchase().catch(async () => {
+        const freshMe = await api.me(true);
+        return { restored: !!freshMe?.isGold, isGold: !!freshMe?.isGold, goldSource: freshMe?.goldSource || null, user: freshMe };
+      });
+      const freshUser = res?.user;
+      if (freshUser) {
+        appStore.set((s) => (s.user ? { user: { ...s.user, ...freshUser } } : {}));
+      }
+      const nextIsGold = !!(res?.isGold || freshUser?.isGold || freshUser?.gold?.active);
+      const nextSource = res?.goldSource || freshUser?.goldSource || freshUser?.gold?.source || null;
+      if (nextIsGold) {
+        vibrate([10, 28, 12]);
+        const label = getGoldStatusLabel(nextSource) || 'Đã kích hoạt Locket Gold';
+        ui.success(`${label}!`, 2400);
+      } else {
+        ui.info('Chưa tìm thấy gói Locket Gold trên tài khoản Locket gốc. Bạn có thể bấm "Mở khóa Locket Gold" để gửi yêu cầu tới Admin.', 3200);
+      }
+    } catch (err) {
+      ui.error(err.message || 'Không kiểm tra được gói Locket Gold lúc này');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   const manageSub = () => {
     ui.actionSheet({
-      title: hasGold ? `Locket Gold • ${memberSince}` : 'Gói đăng ký Locket Gold',
+      title: hasGold ? `Locket Gold • ${statusLabel || memberSince}` : 'Gói đăng ký Locket Gold',
       actions: hasGold
         ? [
+          { label: 'Khôi phục đơn hàng (Đồng bộ lại)', value: 'restore' },
           { label: 'Đổi biểu tượng ứng dụng', value: 'icons' },
           { label: 'Đổi chủ đề máy ảnh', value: 'themes' },
           { label: 'Gửi đề xuất cho Quản trị viên', value: 'suggest' },
         ]
         : [
+          { label: 'Khôi phục đơn hàng từ Locket gốc', value: 'restore' },
           { label: 'Yêu cầu cấp Locket Gold VIP', value: 'request' },
         ],
     }).then((val) => {
       if (!val) return;
+      if (val === 'restore') {
+        restorePurchase();
+        return;
+      }
       onClose?.();
       if (val === 'icons') openAppIconSheet();
       else if (val === 'themes') openCameraThemeSheet();
@@ -453,6 +524,11 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
           </div>
         </div>
         <h2 className="lgm-gold-title">Locket Gold</h2>
+        {hasGold && statusLabel ? (
+          <span className={`lgm-status-pill src-${goldSource || 'admin'}`} role="status">
+            <Icon name="check" /> {statusLabel}
+          </span>
+        ) : null}
         <p className="lgm-since">
           {hasGold ? memberSince : 'Nâng tầm Locket với huy hiệu vàng, chủ đề & 36 biểu tượng'}
         </p>
@@ -720,12 +796,23 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
             className="lgm-cta lgm-shimmer-btn pressable"
             onClick={() => { onClose?.(); openFeedbackSheet('gold_request'); }}
           >
-            Mở khóa Locket Gold ngay
+            Mở khóa Locket Gold
           </button>
         )}
-        <button type="button" className="lgm-manage-link pressable" onClick={manageSub}>
-          {hasGold ? 'Quản lý gói & Đề xuất tính năng' : 'Quản lý Gói đăng ký'}
-        </button>
+        <div className="lgm-footer-links">
+          <button
+            type="button"
+            className="lgm-manage-link pressable"
+            disabled={restoring}
+            onClick={restorePurchase}
+          >
+            {restoring ? 'Đang kiểm tra…' : 'Khôi phục đơn hàng'}
+          </button>
+          <span className="lgm-footer-sep" aria-hidden="true">•</span>
+          <button type="button" className="lgm-manage-link pressable" onClick={manageSub}>
+            {hasGold ? 'Quản lý gói' : 'Quản lý Gói đăng ký'}
+          </button>
+        </div>
       </div>
     </div>
   );

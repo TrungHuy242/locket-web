@@ -18,7 +18,7 @@ export function Sidebar() {
   const appName = useSiteConfig((s) => s.appName);
   const chatEnabled = useSiteConfig((s) => s.features.chat);
   const settings = useSettings();
-  const hasGold = !!(user?.gold?.active || isAdmin);
+  const hasGold = !!(user?.isGold || user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
   const effectiveIcon = hasGold ? (settings.appIcon || 'classic') : 'classic';
   const showGoldBadge = hasGold && settings.goldBadge !== false;
   const section = useSection();

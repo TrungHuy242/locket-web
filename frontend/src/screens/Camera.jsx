@@ -45,7 +45,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const looksEnabled = useSiteConfig((s) => s.features.cameraLooks !== false);
   const aiLooksEnabled = useSiteConfig((s) => !!s.aiLooksEnabled);
   const settings = useSettings();
-  const hasGold = !!(user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const hasGold = !!(user?.isGold || user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
   const activeCamTheme = getCameraTheme(settings.cameraTheme, hasGold);
 
   const vfRef = useRef(null);

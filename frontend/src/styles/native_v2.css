@@ -1497,6 +1497,12 @@ html.sheet-scroll-lock .view-scroll {
   flex: none;
 }
 .lgb-body { flex: 1; min-width: 0; }
+.lgb-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
 .lgb-body b {
   display: inline-block;
   font-size: 17.5px;
@@ -1505,6 +1511,24 @@ html.sheet-scroll-lock .view-scroll {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
+}
+.lgb-status-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 224, 125, 0.16);
+  border: 1px solid rgba(255, 224, 125, 0.36);
+  color: #FFE484;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+.lgb-status-tag.src-official {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.36);
+  color: #86efac;
 }
 .lgb-body small { display: block; margin-top: 2px; font-size: 13px; font-weight: 600; color: #b5ad9c; }
 .lgb-chev { color: #E8A838; }
@@ -1709,6 +1733,62 @@ html.sheet-scroll-lock .view-scroll {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   filter: drop-shadow(0 2px 12px rgba(245, 184, 65, 0.25));
+}
+.lgm-status-pill {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 224, 125, 0.2), rgba(217, 146, 30, 0.16));
+  border: 1px solid rgba(255, 224, 125, 0.48);
+  color: #FFE896;
+  font-size: 12.5px;
+  font-weight: 800;
+  box-shadow: 0 4px 16px rgba(245, 184, 65, 0.16);
+}
+.lgm-status-pill svg { width: 13px; height: 13px; }
+.lgm-status-pill.src-official {
+  background: linear-gradient(135deg, rgba(74, 222, 128, 0.18), rgba(245, 184, 65, 0.16));
+  border-color: rgba(134, 239, 172, 0.48);
+  color: #bbf7d0;
+}
+.lgm-status-pill.src-vip {
+  background: linear-gradient(135deg, rgba(255, 228, 132, 0.24), rgba(232, 168, 56, 0.2));
+  border-color: rgba(255, 228, 132, 0.56);
+  color: #FFF0B3;
+}
+.lgm-footer-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lgm-footer-sep {
+  color: rgba(255, 255, 255, 0.22);
+  font-size: 12px;
+}
+.fb-identity-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: rgba(255, 224, 125, 0.09);
+  border: 1px solid rgba(255, 224, 125, 0.24);
+  font-size: 12.5px;
+  color: #e6decb;
+}
+.fb-identity-chip b { color: #FFE484; font-weight: 800; }
+.fb-identity-chip code {
+  font-size: 11px;
+  color: #a69f90;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 2px 7px;
+  border-radius: 7px;
 }
 .lgm-since {
   margin-top: 5px;
