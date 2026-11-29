@@ -6,8 +6,43 @@
 // - Monitors track 'ended' / 'mute' / 'unmute' events and notifies subscribers for instant black-screen Auto-Recovery.
 
 const HARDWARE_RELEASE_MS = 180;
+const DEV_KEY_PREFIX = 'locket.camDev.';
+const GRANTS_KEY = 'locket.camColdGrants';
+const HIDE_IOS_TIP_KEY = 'locket.hideIosCamTip';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const _isIOS = typeof navigator !== 'undefined'
+  && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+function readSavedDeviceId(facing) {
+  try { return localStorage.getItem(`${DEV_KEY_PREFIX}${facing}`) || ''; } catch { return ''; }
+}
+function saveDeviceId(facing, id) {
+  if (!id || !facing) return;
+  try { localStorage.setItem(`${DEV_KEY_PREFIX}${facing}`, id); } catch { /* ignore */ }
+}
+function recordColdGrant() {
+  try {
+    const n = Number(localStorage.getItem(GRANTS_KEY) || 0) + 1;
+    localStorage.setItem(GRANTS_KEY, String(n));
+    return n;
+  } catch { return 1; }
+}
+
+export function shouldShowIosCamTip() {
+  if (!_isIOS) return false;
+  try {
+    if (localStorage.getItem(HIDE_IOS_TIP_KEY) === '1') return false;
+    return Number(localStorage.getItem(GRANTS_KEY) || 0) >= 2;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissIosCamTip() {
+  try { localStorage.setItem(HIDE_IOS_TIP_KEY, '1'); } catch { /* ignore */ }
+}
 
 class CameraManager {
   constructor() {
@@ -52,7 +87,7 @@ class CameraManager {
     if (owner && this._owner !== owner) return false;
     if (!this._stream || !this._videoTrack) return false;
     if (this._videoTrack.readyState !== 'live') return false;
-    if (this._videoTrack.muted) return false;
+    if (!this._videoTrack.enabled || this._videoTrack.muted) return false;
     const el = videoEl || this._videoEl;
     if (el) {
       if (el.srcObject !== this._stream) return false;
@@ -62,11 +97,26 @@ class CameraManager {
     return true;
   }
 
+  /**
+   * Soft-pause the camera without calling track.stop() — keeps the browser permission session alive
+   * while viewing Preview / Feed / brief background switches so returning NEVER triggers getUserMedia() again.
+   */
+  pause(owner = null) {
+    if (owner && this._owner !== owner) return false;
+    if (!this._stream || !this._videoTrack || this._videoTrack.readyState !== 'live') return false;
+    try { this._videoTrack.enabled = false; } catch { /* ignore */ }
+    if (this._videoEl) {
+      try { this._videoEl.pause(); } catch { /* ignore */ }
+    }
+    return true;
+  }
+
   async ensurePlaying(owner, videoEl) {
     if (!videoEl || this._owner !== owner || !this._stream || this._videoTrack?.readyState !== 'live') {
       return { ok: false, reason: 'no-live-stream' };
     }
     this._videoEl = videoEl;
+    try { this._videoTrack.enabled = true; } catch { /* ignore */ }
     videoEl.muted = true;
     videoEl.playsInline = true;
     videoEl.setAttribute('playsinline', '');
@@ -76,7 +126,7 @@ class CameraManager {
     }
     try {
       await videoEl.play();
-      return { ok: true, stream: this._stream, track: this._videoTrack };
+      return { ok: true, stream: this._stream, track: this._videoTrack, caps: this._videoTrack.getCapabilities?.() || {} };
     } catch (err) {
       return { ok: false, autoplayBlocked: err?.name === 'NotAllowedError', error: err };
     }
@@ -234,12 +284,20 @@ class CameraManager {
       }
       if (myReqId !== this._reqId) return { aborted: true };
 
-      // 3. Call getUserMedia strictly with audio: false (with progressive constraint fallback)
-      const attempts = [
+      // 3. Call getUserMedia strictly with audio: false (reuse saved deviceId hint when available)
+      const savedDev = readSavedDeviceId(facingMode);
+      const attempts = [];
+      if (savedDev) {
+        attempts.push({
+          audio: false,
+          video: { deviceId: { ideal: savedDev }, facingMode: { ideal: facingMode }, width: { ideal: width }, height: { ideal: height } },
+        });
+      }
+      attempts.push(
         { audio: false, video: { facingMode: { ideal: facingMode }, width: { ideal: width }, height: { ideal: height } } },
         { audio: false, video: { facingMode: { ideal: facingMode } } },
         { audio: false, video: true },
-      ];
+      );
 
       let stream = null;
       let lastErr = null;
@@ -286,6 +344,14 @@ class CameraManager {
       this._videoTrack = track;
       this._facing = facingMode;
       this._attachTrackListeners(track, owner);
+
+      // Persist granted deviceId & track cold-start grant count for iOS permanent-permission tip
+      const settings = track.getSettings?.() || {};
+      if (settings.deviceId) saveDeviceId(facingMode, settings.deviceId);
+      if (owner === 'camera' && !this._sessionGranted) {
+        this._sessionGranted = true;
+        recordColdGrant();
+      }
 
       let autoplayBlocked = false;
       if (videoEl) {

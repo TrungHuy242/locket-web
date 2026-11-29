@@ -27,6 +27,7 @@ import {
   openBlockedAccountsSheet,
   openEmailSheet,
   openInfoSheet,
+  openIosCameraPermissionGuide,
   openNotificationsPrefSheet,
   openPasswordSheet,
   openProfileQrSheet,
@@ -649,6 +650,11 @@ export function Settings({ view, onSignOut }) {
           <Toggle k="saveAfterSend" title="Tự lưu về máy sau khi gửi" icon="download" onChange={change} />
           <Toggle k="filmDateStamp" title="Dấu ngày kiểu máy ảnh cổ" sub="In dấu ngày màu cam neon (’26 11 29) khi chụp ảnh" icon="film" onChange={change} />
           <Toggle k="watermark" title="Hiện watermark Locket" sub="Chữ ký nhỏ trên khung chủ đề & Video Recap (đồng bộ theo tài khoản)" icon="sparkles" onChange={change} />
+          <button type="button" className="cell" onClick={openIosCameraPermissionGuide}>
+            <span className="ic"><Icon name="shieldCheckFill" /></span>
+            <span className="grow">Không hỏi lại quyền Camera (iPhone)<span className="sub">Cách bật &ldquo;Cho phép&rdquo; 1 lần duy nhất trên iOS Safari/PWA</span></span>
+            <span className="chev"><Icon name="chevRight" /></span>
+          </button>
         </div>
 
         {/* 7. Đăng xuất */}

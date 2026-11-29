@@ -557,3 +557,35 @@ export function openInfoSheet(kind) {
     </div>
   ));
 }
+
+export function openIosCameraPermissionGuide() {
+  ui.sheet(() => (
+    <div className="gold-sheet cam-perm-guide">
+      <div className="gold-sheet-head">
+        <h2>Không hỏi lại quyền Camera</h2>
+        <p>Mặc định iPhone để quyền Máy ảnh của trang web ở mức &ldquo;Hỏi&rdquo; mỗi khi tắt app mở lại. Chỉ cần bật 1 lần duy nhất:</p>
+      </div>
+      <div className="info-cards">
+        <div className="info-card">
+          <b>Cách 1 — Cho cả Safari &amp; App ngoài Màn hình chính (Khuyên dùng)</b>
+          <ol className="wp-steps" style={{ marginTop: 6 }}>
+            <li>Mở <b>Cài đặt (Settings)</b> trên iPhone → chọn <b>Ứng dụng (Apps)</b> → <b>Safari</b>.</li>
+            <li>Kéo xuống mục <b>Cài đặt cho trang web</b> → chọn <b>Máy ảnh (Camera)</b>.</li>
+            <li>Đổi từ <i>Hỏi</i> sang <b>Cho phép (Allow)</b>.</li>
+          </ol>
+        </div>
+        <div className="info-card">
+          <b>Cách 2 — Riêng cho trang Locket trên Safari</b>
+          <ol className="wp-steps" style={{ marginTop: 6 }}>
+            <li>Mở trang web Locket bằng Safari → chạm nút bên trái thanh địa chỉ (<b>aA</b> hoặc biểu tượng thanh cài đặt).</li>
+            <li>Chọn <b>Cài đặt trang web (Website Settings)</b> → <b>Máy ảnh</b> → <b>Cho phép</b>.</li>
+          </ol>
+        </div>
+        <div className="info-card">
+          <b>Lưu ý nếu dùng Zalo / Facebook / Messenger</b>
+          <p>Trình duyệt mở trong Zalo/Messenger không lưu quyền lâu dài. Hãy bấm &ldquo;Mở bằng Safari / Chrome&rdquo; rồi thêm ra Màn hình chính.</p>
+        </div>
+      </div>
+    </div>
+  ), { className: 'sheet-dark-elevated' });
+}

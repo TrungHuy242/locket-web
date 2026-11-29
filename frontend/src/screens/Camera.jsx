@@ -5,7 +5,8 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from '../lib/icons.jsx';
-import { cameraManager } from '../lib/cameraManager.js';
+import { cameraManager, dismissIosCamTip, shouldShowIosCamTip } from '../lib/cameraManager.js';
+import { openIosCameraPermissionGuide } from './profile/ProfileModals.jsx';
 import { clock, downloadBlob, thumb, vibrate, wait } from '../lib/format.js';
 import { getSettings, setSetting, useSettings } from '../lib/settings.js';
 import { useSiteConfig } from '../lib/siteConfig.js';
@@ -65,6 +66,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [switching, setSwitching] = useState(false);
   const [message, setMessage] = useState(null);       // { title, body, retry }
   const [recoverNeeded, setRecoverNeeded] = useState(null); // null | { title, body }
+  const [iosPermTip, setIosPermTip] = useState(false);
   const [recording, setRecording] = useState(false);
   const [preview, setPreview] = useState(null);        // { image, video?, mirrorVideo, imageUrl, videoUrl, clip? }
   const [trimStart, setTrimStart] = useState(0);       // library clips: where the 10-second window begins
@@ -180,6 +182,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       setMirrored(actual ? actual !== 'environment' : c.facing !== 'environment');
       applyZoom(zoomRef.current);
       setSwitching(false);
+      if (shouldShowIosCamTip()) setIosPermTip(true);
 
       if (res.autoplayBlocked) {
         setRecoverNeeded({
@@ -189,22 +192,22 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         return undefined;
       }
 
-      // Black-screen watchdog: if frames still aren't painting after 2.2s, auto-retry once or show tap-to-recover button
-      stallTimerRef.current = setTimeout(() => {
+      // Black-screen watchdog: try soft resume first; only hard-restart if track truly died
+      stallTimerRef.current = setTimeout(async () => {
         if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
         const vid = videoRef.current;
-        const healthy = cameraManager.isHealthy('camera', vid);
-        if (!healthy) {
-          if (!fromUserGesture && !forceRestart) {
-            start({ forceRestart: true, fromUserGesture: false });
-          } else {
-            setRecoverNeeded({
-              title: 'Khung ngắm camera chưa lên hình',
-              body: 'Phần cứng camera trên thiết bị vừa bận hoặc bị tạm dừng. Chạm bên dưới để bật lại ngay.',
-            });
-          }
+        if (cameraManager.isHealthy('camera', vid)) return;
+        const resumed = await cameraManager.ensurePlaying('camera', vid);
+        if (resumed.ok && vid?.videoWidth) return;
+        if (!fromUserGesture && !forceRestart) {
+          start({ forceRestart: true, fromUserGesture: false });
+        } else {
+          setRecoverNeeded({
+            title: 'Khung ngắm camera chưa lên hình',
+            body: 'Phần cứng camera trên thiết bị vừa bận hoặc bị tạm dừng. Chạm bên dưới để bật lại ngay.',
+          });
         }
-      }, 2200);
+      }, 3200);
     } catch (err) {
       c.stream = null;
       c.track = null;
@@ -238,42 +241,60 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       return;
     }
 
-    // If our stream is still live and merely paused (e.g. after closing a sheet on iOS), just resume play()
+    // If our stream is still live (paused while viewing Preview/Feed/sheet), resume instantly WITHOUT calling getUserMedia()!
     if (!forceRestart && owner === 'camera' && cameraManager.getTrack('camera')?.readyState === 'live') {
       const resumed = await cameraManager.ensurePlaying('camera', vid);
-      if (resumed.ok && vid?.videoWidth) {
+      if (resumed.ok) {
         cam.current.stream = resumed.stream;
         cam.current.track = resumed.track;
+        cam.current.caps = resumed.caps || cam.current.caps;
         setRecoverNeeded(null);
         return;
       }
+      if (resumed.autoplayBlocked) {
+        setRecoverNeeded({
+          title: 'Trình duyệt đang tạm dừng camera',
+          body: 'Chạm nút bên dưới để tiếp tục khung ngắm mà không cần xin quyền lại.',
+        });
+        return;
+      }
     }
-    await start({ forceRestart: true });
+    await start({ forceRestart });
   }, [start]);
 
-  // Run camera while on screen; release immediately when opening preview/Photobooth editor or shortly after swiping to feed.
+  // Soft-pause camera immediately when leaving (Preview/Feed/Photobooth) and keep stream alive for 45s
+  // so returning to Camera NEVER re-calls getUserMedia() or re-prompts on iOS Safari!
   useEffect(() => {
     const c = cam.current;
     clearTimeout(c.stopTimer);
     if (active && !preview && !editor) {
       ensureCameraReady();
     } else {
+      cameraManager.pause('camera');
       c.stopTimer = setTimeout(() => {
         if (!activeRef.current || previewRef.current || editorRef.current) stop();
-      }, (preview || editor) ? 0 : 1200);
+      }, 45000);
     }
   }, [active, preview, editor, ensureCameraReady, stop]);
 
-  // Auto-Recovery across iOS Safari visibilitychange, lock/unlock (pageshow), focus, modal close, and track ended/muted
+  // Auto-Recovery across iOS Safari visibilitychange (15s grace pause), lock/unlock (pageshow), focus, modal close, and track ended/muted
   useEffect(() => {
+    let hiddenTimer = 0;
     const onVisibility = () => {
+      clearTimeout(hiddenTimer);
       if (document.hidden) {
-        stop();
+        cameraManager.pause('camera');
+        hiddenTimer = setTimeout(() => {
+          if (document.hidden) stop();
+        }, 15000);
       } else {
         setTimeout(() => ensureCameraReady(), 120);
       }
     };
-    const onPageHide = () => stop();
+    const onPageHide = () => {
+      clearTimeout(hiddenTimer);
+      stop();
+    };
     const onPageShow = () => {
       if (!document.hidden) setTimeout(() => ensureCameraReady(), 140);
     };
@@ -316,6 +337,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     window.addEventListener('locket:overlay-closed', onOverlayClosed);
     return () => {
       unsubCam();
+      clearTimeout(hiddenTimer);
       clearTimeout(muteTimerRef.current);
       clearTimeout(stallTimerRef.current);
       document.removeEventListener('visibilitychange', onVisibility);
@@ -388,8 +410,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setSending('idle');
     setDoodleOpen(false);
     setThemeFrameOn(!!media.framed);
-    stop();
-  }, [stop, stopPreviewMusic]);
+    cameraManager.pause('camera');
+  }, [stopPreviewMusic]);
 
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
@@ -1350,10 +1372,43 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           <div className="vf-msg">
             <b>{message.title}</b><span>{message.body}</span>
             {message.retry ? (
-              <button type="button" className="btn btn-gold btn-sm" onClick={() => start({ forceRestart: true, fromUserGesture: true })}>
-                Chạm để bật lại camera
-              </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                <button type="button" className="btn btn-gold btn-sm" onClick={() => start({ forceRestart: true, fromUserGesture: true })}>
+                  Chạm để bật lại camera
+                </button>
+                <button type="button" className="link-btn" onClick={openIosCameraPermissionGuide}>
+                  Cách nhớ quyền vĩnh viễn trên iPhone
+                </button>
+              </div>
             ) : null}
+          </div>
+        ) : null}
+        {iosPermTip && !preview && !message && !recoverNeeded && !recording ? (
+          <div
+            className="ios-cam-tip"
+            data-when="capture"
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="ios-cam-tip-go"
+              onClick={() => {
+                dismissIosCamTip();
+                setIosPermTip(false);
+                openIosCameraPermissionGuide();
+              }}
+            >
+              <Icon name="info" /> Tắt hỏi lại quyền Camera trên iPhone
+            </button>
+            <button
+              type="button"
+              className="ios-cam-tip-x"
+              aria-label="Ẩn mẹo"
+              onClick={() => { dismissIosCamTip(); setIosPermTip(false); }}
+            >
+              <Icon name="closeSm" />
+            </button>
           </div>
         ) : null}
         {recoverNeeded && !message && !preview && !aiBusy ? (

@@ -424,6 +424,46 @@
 .vf-recover-overlay p { font-size: 13px; font-weight: 600; color: rgba(255, 255, 255, 0.72); max-width: 260px; line-height: 1.42; }
 .vf-recover-btn { margin-top: 4px; }
 
+/* Subtle dismissible iOS permanent camera-permission tip pill */
+.ios-cam-tip {
+  position: absolute;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  z-index: 9;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  padding: 5px 6px 5px 11px;
+  border-radius: 999px;
+  background: rgba(18, 18, 22, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 198, 41, 0.42);
+  color: #ffe27a;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+}
+.ios-cam-tip-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #ffe27a;
+  white-space: nowrap;
+}
+.ios-cam-tip-go svg { width: 14px; height: 14px; }
+.ios-cam-tip-x {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.65);
+}
+.ios-cam-tip-x svg { width: 13px; height: 13px; }
+
 /* Ultra-Fast Progressive Feed Photo Reveal (LQIP + GPU-decoded HD smooth fade-in, zero spinner) */
 .moment-media img.moment-lqip {
   position: absolute;
