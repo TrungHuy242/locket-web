@@ -493,23 +493,74 @@ function PresetIcon({ icon }) {
   return null;
 }
 
-export function CaptionEditor({ preview, preset, placeholder, captionRef, onCaptionInput, musicPlaying = false, onToggleMusic }) {
+export function CaptionEditor({
+  preview,
+  preset,
+  placeholder,
+  captionRef,
+  onCaptionInput,
+  musicPlaying = false,
+  onToggleMusic,
+  aiSuggesting = false,
+  aiSuggestions = [],
+  onRequestAiSuggest,
+  onPickAiSuggestion,
+  onClearAiSuggestions,
+}) {
   if (!preview) return null;
   const hasMusicPreview = preset?.type === 'music' && !!preset?.previewProxy && !!onToggleMusic;
   return (
-    <div className={`caption-edit ${isColored(preset) ? 'colored' : ''} ${musicPlaying ? 'playing' : ''}`} data-when="preview" style={preset ? overlayStyle(preset) : undefined} onClick={() => captionRef.current?.focus()}>
-      <PresetIcon icon={preset?.icon} />
-      {typeof preset?.rating === 'number' ? <span className="rate">★ {preset.rating}</span> : null}
-      <span ref={captionRef} className="txt" contentEditable suppressContentEditableWarning spellCheck={false} data-placeholder={placeholder}
-        onInput={onCaptionInput}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
-        onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); }} />
-      {hasMusicPreview ? (
-        <button type="button" className="caption-play-btn" aria-label={musicPlaying ? 'Dừng nghe thử nhạc' : 'Nghe thử nhạc 30 giây'}
-          onClick={(e) => { e.stopPropagation(); onToggleMusic(); }}>
-          <Icon name={musicPlaying ? 'mute' : 'play'} />
-        </button>
+    <div className="caption-wrap" data-when="preview">
+      {aiSuggestions?.length ? (
+        <div className="ai-cap-strip" role="listbox" aria-label="Gợi ý caption từ AI" onClick={(e) => e.stopPropagation()}>
+          <div className="ai-cap-head">
+            <span><Icon name="sparkles" /> Gợi ý AI cho ảnh này</span>
+            <button type="button" className="ai-cap-close" aria-label="Đóng gợi ý" onClick={onClearAiSuggestions}>
+              <Icon name="closeSm" />
+            </button>
+          </div>
+          <div className="ai-cap-chips">
+            {aiSuggestions.map((item, idx) => (
+              <button
+                key={`${item.tone || idx}-${item.text}`}
+                type="button"
+                className="ai-cap-chip pressable"
+                onClick={() => onPickAiSuggestion?.(item.text)}
+              >
+                <em>{item.label}</em>
+                <span>{item.text}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       ) : null}
+      <div className={`caption-edit ${isColored(preset) ? 'colored' : ''} ${musicPlaying ? 'playing' : ''}`} style={preset ? overlayStyle(preset) : undefined} onClick={() => captionRef.current?.focus()}>
+        <PresetIcon icon={preset?.icon} />
+        {typeof preset?.rating === 'number' ? <span className="rate">★ {preset.rating}</span> : null}
+        <span ref={captionRef} className="txt" contentEditable suppressContentEditableWarning spellCheck={false} data-placeholder={placeholder}
+          onFocus={(e) => { setTimeout(() => e.target?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }), 180); }}
+          onInput={onCaptionInput}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+          onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, (e.clipboardData.getData('text/plain') || '').replace(/\s+/g, ' ')); }} />
+        {hasMusicPreview ? (
+          <button type="button" className="caption-play-btn" aria-label={musicPlaying ? 'Dừng nghe thử nhạc' : 'Nghe thử nhạc 30 giây'}
+            onClick={(e) => { e.stopPropagation(); onToggleMusic(); }}>
+            <Icon name={musicPlaying ? 'mute' : 'play'} />
+          </button>
+        ) : null}
+        {onRequestAiSuggest ? (
+          <button
+            type="button"
+            className="caption-ai-btn pressable"
+            disabled={aiSuggesting}
+            title="AI gợi ý 4 caption tiếng Việt"
+            aria-label="Gợi ý caption bằng AI"
+            onClick={(e) => { e.stopPropagation(); onRequestAiSuggest(); }}
+          >
+            {aiSuggesting ? <span className="spinner sm" /> : <><Icon name="sparkles" /><span>Gợi ý AI</span></>}
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }

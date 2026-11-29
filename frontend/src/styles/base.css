@@ -167,8 +167,37 @@ button:focus:not(:focus-visible) { outline: none; }
 @media (min-width: 769px) { .sk-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; } }
 
 /* ------------------------------------------------------------------ layers: backdrop, sheets, dialogs, toasts */
-#layers { position: fixed; inset: 0; height: var(--vvh, 100dvh); z-index: 50; pointer-events: none; }
+#layers { position: fixed; inset: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); z-index: 50; pointer-events: none; }
 #layers > * { pointer-events: auto; }
+
+/* iOS virtual keyboard adaptation: keep Chat composer & Camera Caption cleanly above keyboard */
+html.kbd-open body,
+html.kbd-open #root {
+  height: var(--vvh, 100dvh);
+  min-height: var(--vvh, 100dvh);
+  overflow: hidden;
+}
+html.kbd-open .shell {
+  top: var(--vvt, 0px);
+  height: var(--vvh, 100dvh);
+}
+html.kbd-open .composer {
+  padding-bottom: 8px;
+}
+html.kbd-open .home[data-mode="preview"] .page-camera {
+  justify-content: flex-start;
+  padding-top: calc(var(--sat) + 4px);
+}
+html.kbd-open .home[data-mode="preview"] .cam-title,
+html.kbd-open .home[data-mode="preview"] .recipients {
+  display: none;
+}
+html.kbd-open .home[data-mode="preview"] .viewfinder {
+  --vf: min(calc(100cqw - 32px), calc(var(--vvh, 100dvh) - 108px));
+}
+html.kbd-open .home[data-mode="preview"] .cam-controls[data-when="preview"] {
+  margin-top: 10px;
+}
 .backdrop { position: absolute; inset: 0; z-index: 65; background: var(--overlay); opacity: 0; transition: opacity .3s; }
 .backdrop.in { opacity: 1; }
 

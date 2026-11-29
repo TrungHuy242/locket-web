@@ -5,10 +5,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar } from '../components/Avatar.jsx';
+import { openBestieCardModal } from '../lib/bestieCard.js';
 import { downloadBlob, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
 import { renderRecapVideo } from '../lib/recapVideo.js';
 import { getSettings } from '../lib/settings.js';
+import { appStore } from '../store.js';
 import { nav } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
 import { Spinner, StateView } from '../ui/kit.jsx';
@@ -172,18 +174,55 @@ function RecapBody({ close }) {
 
       {data.topFriends?.length ? (
         <>
-          <div className="section-label"><Icon name="people" /> Bạn thân tương tác nhiều nhất</div>
+          <div className="section-label between">
+            <span><Icon name="people" /> Bạn thân tương tác nhiều nhất</span>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={() => {
+                const top = data.topFriends[0];
+                openBestieCardModal({
+                  me: appStore.get().user,
+                  friend: top.user,
+                  momentsCount: top.moments || 0,
+                  videosCount: top.videos || 0,
+                  commentsCount: top.comments || 0,
+                  streakDays: data.currentStreak || data.myStreak || 0,
+                  watermark: getSettings().watermark !== false,
+                });
+              }}
+            >
+              Tạo thẻ Độ hợp cạ
+            </button>
+          </div>
           <div className="recap-top">
             {data.topFriends.map((f, i) => (
-              <button key={f.user.uid} type="button" className="person" onClick={() => { close(); nav.push('friend', { uid: f.user.uid, user: f.user }); }}>
-                <span className={`rank r${i + 1}`}>{i + 1}</span>
-                <Avatar user={f.user} />
-                <div className="who">
-                  {f.user.name}
-                  <small>{f.moments} khoảnh khắc · {f.comments} bình luận</small>
-                </div>
-                <span className="chev"><Icon name="chevRight" /></span>
-              </button>
+              <div key={f.user.uid} className="recap-friend-row">
+                <button type="button" className="person" onClick={() => { close(); nav.push('friend', { uid: f.user.uid, user: f.user }); }}>
+                  <span className={`rank r${i + 1}`}>{i + 1}</span>
+                  <Avatar user={f.user} />
+                  <div className="who">
+                    {f.user.name}
+                    <small>{f.moments} khoảnh khắc · {f.comments} bình luận</small>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-dark btn-sm recap-bestie-btn"
+                  title={`Tạo thẻ Độ hợp cạ với ${f.user.name}`}
+                  onClick={() => openBestieCardModal({
+                    me: appStore.get().user,
+                    friend: f.user,
+                    momentsCount: f.moments || 0,
+                    videosCount: f.videos || 0,
+                    commentsCount: f.comments || 0,
+                    streakDays: data.currentStreak || data.myStreak || 0,
+                    watermark: getSettings().watermark !== false,
+                  })}
+                >
+                  <Icon name="sparkles" /> Hợp cạ
+                </button>
+              </div>
             ))}
           </div>
         </>

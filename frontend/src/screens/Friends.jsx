@@ -4,8 +4,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
+import { openBestieCardModal } from '../lib/bestieCard.js';
 import { Icon } from '../lib/icons.jsx';
 import { ago, downloadBlob, fullDate, isDesktop, thumb, vibrate } from '../lib/format.js';
+import { getSettings } from '../lib/settings.js';
 import { useSiteConfig } from '../lib/siteConfig.js';
 import { appStore, dropRelation, fold, loadFriends, useApp } from '../store.js';
 import { Navbar, nav } from '../ui/nav.jsx';
@@ -309,6 +311,25 @@ export function FriendProfile({ view }) {
   const message = () => { if (isDesktop()) nav.openRoot('chat', { peer: user }); else nav.push('thread', { peer: user }); };
   const memories = () => nav.push('memories', { author: uid });
 
+  const openBestieCard = async () => {
+    const meUser = appStore.get().user;
+    let streakDays = 0;
+    try {
+      const memStats = await api.memoriesStats();
+      streakDays = memStats?.currentStreak || memStats?.myStreak || 0;
+    } catch { /* optional streak enrichment */ }
+    openBestieCardModal({
+      me: meUser,
+      friend: user,
+      momentsCount: stats?.moments || 0,
+      videosCount: stats?.videos || 0,
+      commentsCount: stats?.comments || 0,
+      streakDays,
+      sinceMs: data?.since || stats?.first || 0,
+      watermark: getSettings().watermark !== false,
+    });
+  };
+
   const exportFriendZip = async () => {
     if (zipping || !stats?.moments) return;
     setZipping(true);
@@ -357,6 +378,11 @@ export function FriendProfile({ view }) {
           {rel === 'outgoing' ? <BusyButton className="btn btn-dark btn-sm" onClick={act(friendActions.cancel)}>Hủy lời mời</BusyButton> : null}
           {rel === 'none' ? <BusyButton className="btn btn-gold btn-sm" onClick={act(friendActions.add)}><Icon name="plus" /> Kết bạn</BusyButton> : null}
           {rel === 'blocked' ? <BusyButton className="btn btn-dark btn-sm" onClick={act(friendActions.unblock)}>Bỏ chặn</BusyButton> : null}
+          {rel !== 'self' && rel !== 'blocked' && (rel === 'friend' || (stats?.moments || 0) > 0) ? (
+            <button type="button" className="btn btn-dark btn-sm" onClick={openBestieCard}>
+              <Icon name="sparkles" /> Tạo thẻ Độ hợp cạ
+            </button>
+          ) : null}
           {zipEnabled && stats?.moments > 0 ? (
             <button type="button" className="btn btn-dark btn-sm" disabled={zipping} onClick={exportFriendZip}>
               <Icon name="download" /> {zipping ? 'Đang nén ZIP…' : 'Tải trọn bộ ZIP'}

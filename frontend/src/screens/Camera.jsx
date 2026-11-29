@@ -48,6 +48,12 @@ function buildClockwiseRoundedRectPath(w, h, borderRadius, strokeWidth = 4) {
     'Z',
   ].join(' ');
 }
+
+function pickAudioMime() {
+  if (!window.MediaRecorder) return null;
+  return ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+    .find((m) => MediaRecorder.isTypeSupported(m)) || null;
+}
 // the editor and its renderer (templates, stickers, export) are a separate chunk: loaded when a
 // photobooth is opened, prefetched as soon as the PHOTOBOOTH mode is picked
 const loadBoothEditor = () => import('./Photobooth.jsx');
@@ -68,8 +74,9 @@ import { DoodleOverlay, drawStrokesOnCanvas } from './camera/DoodleOverlay.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
 import { LiveThemeFrameOverlay, ThemeSparkleField } from './camera/ThemeFrameOverlay.jsx';
 import { openSchedulePickerSheet } from './profile/ExclusiveSheets.jsx';
+import { enqueueOptimisticMoment } from '../lib/outbox.js';
 
-export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPosted, onOpenHistory }) {
+export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOpenHistory }) {
   const user = useApp((s) => s.user);
   const isAdmin = useApp((s) => s.isAdmin);
   const friends = useApp((s) => s.friends);
@@ -110,6 +117,12 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [preset, setPreset] = useState(null);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState(false);
   const previewAudioRef = useRef(null);
+  const [voiceRec, setVoiceRec] = useState(null);      // null | { sec: number } while holding Voice Locket mic
+  const [voicePlaying, setVoicePlaying] = useState(false);
+  const voiceAudioRef = useRef(null);
+  const voiceRecRef = useRef({ recorder: null, mic: null, timer: 0, active: false });
+  const [aiCapBusy, setAiCapBusy] = useState(false);
+  const [aiCaptions, setAiCaptions] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
   const [sending, setSending] = useState('idle');      // idle | sending | done
   const [progress, setProgress] = useState(null);      // upload fraction 0..1, then 'processing'
@@ -554,11 +567,157 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     a.play().catch(() => { setPreviewMusicPlaying(false); ui.error('Không phát được đoạn nhạc này'); });
   }, [preset, previewMusicPlaying]);
 
-  useEffect(() => () => stopPreviewMusic(), [stopPreviewMusic]);
+  const stopVoicePlayback = useCallback(() => {
+    if (voiceAudioRef.current) {
+      voiceAudioRef.current.pause();
+      voiceAudioRef.current.currentTime = 0;
+    }
+    setVoicePlaying(false);
+  }, []);
+
+  const stopVoiceHold = useCallback(() => {
+    const vr = voiceRecRef.current;
+    vr.active = false;
+    clearInterval(vr.timer);
+    vr.timer = 0;
+    if (vr.recorder && vr.recorder.state !== 'inactive') {
+      try { vr.recorder.stop(); } catch { /* ignore */ }
+    }
+    setVoiceRec(null);
+  }, []);
+
+  const startVoiceHold = useCallback(async (e) => {
+    if (!previewRef.current || previewRef.current.video) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget?.setPointerCapture?.(e.pointerId);
+    stopVoicePlayback();
+    const vr = voiceRecRef.current;
+    if (vr.active) return;
+    vr.active = true;
+    const mic = await cameraManager.acquireMicStream();
+    if (!mic || !vr.active) {
+      if (mic) cameraManager.releaseMicStream(mic);
+      vr.active = false;
+      if (!mic) ui.warning('Trình duyệt chưa cấp quyền micro để ghi âm');
+      return;
+    }
+    const mime = pickAudioMime();
+    const chunks = [];
+    let recorder;
+    try {
+      recorder = new MediaRecorder(mic, mime ? { mimeType: mime, audioBitsPerSecond: AUDIO_BITRATE } : { audioBitsPerSecond: AUDIO_BITRATE });
+    } catch {
+      try {
+        recorder = new MediaRecorder(mic);
+      } catch {
+        cameraManager.releaseMicStream(mic);
+        vr.active = false;
+        ui.error('Trình duyệt này không hỗ trợ ghi âm');
+        return;
+      }
+    }
+    vr.recorder = recorder;
+    vr.mic = mic;
+    const startedAt = performance.now();
+    recorder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+    recorder.onstop = () => {
+      clearInterval(vr.timer);
+      vr.timer = 0;
+      vr.recorder = null;
+      vr.active = false;
+      cameraManager.releaseMicStream(mic);
+      vr.mic = null;
+      setVoiceRec(null);
+      const ms = performance.now() - startedAt;
+      const blob = new Blob(chunks, { type: (mime || recorder.mimeType || 'audio/webm').split(';')[0] });
+      if (ms < 400 || !blob.size) {
+        ui.info('Nhấn giữ lâu hơn để thu Voice Locket (tối đa 10s)', 1800);
+        return;
+      }
+      const nextUrl = URL.createObjectURL(blob);
+      const sec = Math.min(10, Math.round(ms / 100) / 10);
+      setPreview((prev) => {
+        if (!prev) { URL.revokeObjectURL(nextUrl); return prev; }
+        if (prev.voiceUrl) URL.revokeObjectURL(prev.voiceUrl);
+        return { ...prev, voiceBlob: blob, voiceUrl: nextUrl, voiceSec: sec };
+      });
+      vibrate([10, 24, 10]);
+    };
+    recorder.start(150);
+    setVoiceRec({ sec: 0 });
+    vibrate(12);
+    vr.timer = setInterval(() => {
+      const elapsed = performance.now() - startedAt;
+      setVoiceRec({ sec: Math.min(10, Math.round(elapsed / 100) / 10) });
+      if (elapsed >= 10_000) stopVoiceHold();
+    }, 100);
+  }, [stopVoiceHold, stopVoicePlayback]);
+
+  const toggleVoicePlayback = useCallback(() => {
+    const url = previewRef.current?.voiceUrl;
+    if (!url) return;
+    if (!voiceAudioRef.current) {
+      voiceAudioRef.current = new Audio();
+      voiceAudioRef.current.addEventListener('ended', () => setVoicePlaying(false));
+      voiceAudioRef.current.addEventListener('error', () => setVoicePlaying(false));
+    }
+    const a = voiceAudioRef.current;
+    if (voicePlaying && !a.paused) {
+      a.pause();
+      setVoicePlaying(false);
+      return;
+    }
+    if (a.src !== url) a.src = url;
+    setVoicePlaying(true);
+    a.play().catch(() => { setVoicePlaying(false); ui.error('Không phát được đoạn ghi âm'); });
+  }, [voicePlaying]);
+
+  const clearVoiceNote = useCallback(() => {
+    stopVoicePlayback();
+    setPreview((prev) => {
+      if (!prev) return prev;
+      if (prev.voiceUrl) URL.revokeObjectURL(prev.voiceUrl);
+      return { ...prev, voiceBlob: null, voiceUrl: null, voiceSec: 0 };
+    });
+  }, [stopVoicePlayback]);
+
+  const requestAiCaptions = useCallback(async () => {
+    const cur = previewRef.current;
+    if (!cur || aiCapBusy) return;
+    const blob = cur.image;
+    if (!blob) { ui.warning('Chưa có ảnh để AI phân tích'); return; }
+    setAiCapBusy(true);
+    try {
+      const res = await api.suggestCaption(blob);
+      const list = Array.isArray(res?.suggestions) ? res.suggestions : [];
+      if (!list.length) { ui.info('AI chưa tìm được gợi ý phù hợp cho ảnh này'); return; }
+      setAiCaptions(list);
+      vibrate(10);
+    } catch (err) {
+      ui.error(err.message || 'Không lấy được gợi ý caption từ AI');
+    } finally {
+      setAiCapBusy(false);
+    }
+  }, [aiCapBusy]);
+
+  const pickAiCaption = useCallback((text) => {
+    if (captionRef.current) captionRef.current.textContent = text;
+    setAiCaptions([]);
+    vibrate(8);
+  }, []);
+
+  useEffect(() => () => {
+    stopPreviewMusic();
+    stopVoicePlayback();
+    stopVoiceHold();
+  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
 
   /* ------------------------------------------------ preview */
   const enterPreview = useCallback((media) => {
     stopPreviewMusic();
+    stopVoicePlayback();
+    stopVoiceHold();
     const next = { ...media, imageUrl: media.image ? URL.createObjectURL(media.image) : null, videoUrl: media.video ? URL.createObjectURL(media.video) : null };
     setPreview(next);
     setTrimStart(0);
@@ -568,21 +727,29 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setSending('idle');
     setDoodleOpen(false);
     setPreviewStickers([]);
+    setAiCaptions([]);
     setFocusBox(null);
     setThemeFrameOn(!!media.framed);
     cameraManager.pause('camera');
-  }, [stopPreviewMusic]);
+  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
 
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
+    stopVoicePlayback();
+    stopVoiceHold();
     setDoodleOpen(false);
     setPreviewStickers([]);
+    setAiCaptions([]);
     setPreview((p) => {
-      if (p) { if (p.imageUrl) URL.revokeObjectURL(p.imageUrl); if (p.videoUrl) URL.revokeObjectURL(p.videoUrl); }
+      if (p) {
+        if (p.imageUrl) URL.revokeObjectURL(p.imageUrl);
+        if (p.videoUrl) URL.revokeObjectURL(p.videoUrl);
+        if (p.voiceUrl) URL.revokeObjectURL(p.voiceUrl);
+      }
       return null;
     });
     if (clipRef.current) { URL.revokeObjectURL(clipRef.current.url); clipRef.current = null; }
-  }, [stopPreviewMusic]);
+  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
 
   useEffect(() => { onPreviewChange(!!preview); }, [preview, onPreviewChange]);
   const prevPreviewIdRef = useRef(null);
@@ -1450,34 +1617,51 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     if (!preview || sending !== 'idle') return;
     stopPreviewMusic();
     setSending('sending');
+    const curPreview = preview;
+    const curTrimStart = trimStart;
+    const curPreset = preset;
+    const curSelected = new Set(selected);
     let caption = (captionRef.current?.textContent || '').trim();
-    if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
-    else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(preset.type)) caption = preset.text;
+    if (!caption && curPreset?.type === 'time') caption = curPreset.text || clock(Date.now());
+    else if (!caption && curPreset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(curPreset.type)) caption = curPreset.text;
+
     try {
-      let image = preview.video ? preview.image : (await bakeFinalPhoto());
-      if (preview.library && trimStart > 0 && clipRef.current && preview.decodable) image = await stillAt(clipRef.current.v, trimStart);
-      const moment = await api.postMoment({
-        image, video: preview.video,
-        videoStart: preview.library ? trimStart : 0, videoLength: preview.library ? CLIP_S : 0, caption, preset: preset?.key,
-        overlayMeta: preset?.overlayMeta,
-        isPrivate: selected.has(SELF), recipients: [...selected].filter((uid) => uid !== SELF),
-        fromBooth: !!preview.fromBooth,
-        videoMirror: !!preview.mirrorVideo,
-        // the upload itself is measurable; after it the server converts / stores the file (not measurable)
-        onProgress: (f) => setProgress(f >= 1 ? 'processing' : f),
-      });
-      setSending('done');
+      let image = curPreview.video ? curPreview.image : (await bakeFinalPhoto());
+      if (curPreview.library && curTrimStart > 0 && clipRef.current && curPreview.decodable) {
+        const extracted = await stillAt(clipRef.current.v, curTrimStart);
+        if (extracted) image = extracted;
+      }
+      if (getSettings().saveAfterSend) {
+        const blobToSave = curPreview.video || image;
+        if (blobToSave) {
+          downloadBlob(blobToSave, `locket-${Date.now()}.${curPreview.video ? (blobToSave.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg'}`);
+        }
+      }
+      if (curPreview.fromBooth) { setBoothShots(null); setBoothLook(null); }
+
+      // Optimistic 0ms close: return straight to live viewfinder while upload runs in background & IndexedDB Outbox
+      vibrate(12);
+      setSending('idle');
       setProgress(null);
-      vibrate([10, 40, 10]);
-      if (getSettings().saveAfterSend) await saveToDevice();
-      if (preview.fromBooth) { setBoothShots(null); setBoothLook(null); }
-      await wait(700);
       exitPreview();
-      onPosted(moment);
+      enqueueOptimisticMoment({
+        image,
+        video: curPreview.video || null,
+        audio: curPreview.voiceBlob || null,
+        videoStart: curPreview.library ? curTrimStart : 0,
+        videoLength: curPreview.library ? CLIP_S : 0,
+        caption,
+        preset: curPreset?.key || '',
+        overlayMeta: curPreset?.overlayMeta || null,
+        isPrivate: curSelected.has(SELF),
+        recipients: [...curSelected].filter((uid) => uid !== SELF),
+        fromBooth: !!curPreview.fromBooth,
+        videoMirror: !!curPreview.mirrorVideo,
+      }, user);
     } catch (err) {
       setSending('idle');
       setProgress(null);
-      ui.error(err.message || 'Không gửi được khoảnh khắc');
+      ui.error(err.message || 'Không chuẩn bị được khoảnh khắc để gửi');
     }
   };
 
@@ -1881,6 +2065,17 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           <div className="vf-preview-tools" data-when="preview">
             <button
               type="button"
+              className={`vf-tool-pill voice-hold pressable ${voiceRec ? 'recording' : preview.voiceUrl ? 'on' : ''}`}
+              title="Nhấn giữ để thu âm tối đa 10 giây (Voice Locket)"
+              onPointerDown={startVoiceHold}
+              onPointerUp={stopVoiceHold}
+              onPointerCancel={stopVoiceHold}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              <Icon name="mic" /> {voiceRec ? `${voiceRec.sec.toFixed(1)}s / 10s` : preview.voiceUrl ? 'Thu lại' : 'Giữ ghi âm'}
+            </button>
+            <button
+              type="button"
               className="vf-tool-pill pressable"
               onClick={() => openAddPreviewStickerSheet((item) => setPreviewStickers((list) => [...list, item]))}
             >
@@ -1930,8 +2125,43 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           </div>
         ) : null}
 
-        <CaptionEditor preview={preview} preset={preset} placeholder={placeholder} captionRef={captionRef}
-          onCaptionInput={onCaptionInput} musicPlaying={previewMusicPlaying} onToggleMusic={togglePreviewMusic} />
+        {preview && !preview.video && !doodleOpen && (voiceRec || preview.voiceUrl) ? (
+          <div className={`vf-voice-pill ${voiceRec ? 'recording' : ''}`} data-when="preview" onClick={(e) => e.stopPropagation()}>
+            {voiceRec ? (
+              <>
+                <span className="vp-dot" aria-hidden="true" />
+                <span className="vp-bars anim" aria-hidden="true"><i /><i /><i /><i /><i /></span>
+                <span className="vp-time">{voiceRec.sec.toFixed(1)}s / 10.0s</span>
+              </>
+            ) : (
+              <>
+                <button type="button" className="vp-play pressable" aria-label={voicePlaying ? 'Dừng nghe thử' : 'Nghe thử ghi âm'} onClick={toggleVoicePlayback}>
+                  <Icon name={voicePlaying ? 'mute' : 'play'} />
+                </button>
+                <span className={`vp-bars ${voicePlaying ? 'anim' : ''}`} aria-hidden="true"><i /><i /><i /><i /><i /></span>
+                <span className="vp-time">{(preview.voiceSec || 0).toFixed(1)}s · Voice</span>
+                <button type="button" className="vp-del" aria-label="Xóa ghi âm" onClick={clearVoiceNote}>
+                  <Icon name="closeSm" />
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
+
+        <CaptionEditor
+          preview={preview}
+          preset={preset}
+          placeholder={placeholder}
+          captionRef={captionRef}
+          onCaptionInput={onCaptionInput}
+          musicPlaying={previewMusicPlaying}
+          onToggleMusic={togglePreviewMusic}
+          aiSuggesting={aiCapBusy}
+          aiSuggestions={aiCaptions}
+          onRequestAiSuggest={requestAiCaptions}
+          onPickAiSuggestion={pickAiCaption}
+          onClearAiSuggestions={() => setAiCaptions([])}
+        />
       </div>
 
       <CreativeToolsSheet

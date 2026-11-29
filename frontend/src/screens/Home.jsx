@@ -8,6 +8,15 @@ import { Icon } from '../lib/icons.jsx';
 import { ago, directImageUrl, directVideoUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
 import { setSetting, useSettings } from '../lib/settings.js';
 import { siteConfigStore, useSiteConfig } from '../lib/siteConfig.js';
+import {
+  discardOutboxItem,
+  flushPendingOutbox,
+  hydrateOutboxForUser,
+  outboxStore,
+  readAccountSnapshot,
+  registerOutboxPostedHandler,
+  sendOutboxItem,
+} from '../lib/outbox.js';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { EMOJI_PALETTE, QUICK_EMOJI, appStore, loadFriends, loadNotifications, loadUnread, readFeedCache, refreshMe, useApp, writeFeedCache } from '../store.js';
 import { nav, useSection } from '../ui/nav.jsx';
@@ -42,9 +51,14 @@ function GridView({ list, title, total, loaded, onPick, onClose, onMore, onCamer
     const label = `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
     if (label !== lastMonth) { lastMonth = label; cells.push(<div className="grid-month" key={`m-${label}`}>{label}</div>); }
     cells.push(
-      <button type="button" key={m.id} onClick={() => onPick(i)}>
-        <img src={thumb(m.image)} alt="" loading="lazy" decoding="async" />
+      <button type="button" key={m.id} className={m.optimistic ? 'optimistic' : ''} onClick={() => onPick(i)}>
+        <img src={m.optimistic ? m.image : thumb(m.image)} alt="" loading="lazy" decoding="async" />
         {m.video ? <span className="vid"><Icon name="play" /></span> : null}
+        {m.optimistic ? (
+          <span className={`opt-pill ${m.outboxStatus || 'uploading'}`}>
+            {m.outboxStatus === 'failed' ? 'Lỗi' : m.outboxStatus === 'queued' ? 'Chờ mạng' : 'Đang gửi'}
+          </span>
+        ) : null}
       </button>,
     );
   });
@@ -65,10 +79,15 @@ function GridView({ list, title, total, loaded, onPick, onClose, onMore, onCamer
 
 const HistoryTile = memo(function HistoryTile({ moment: m, idx, active, onPick }) {
   return (
-    <button type="button" className={active ? 'on' : ''} title={`${m.mine ? 'Bạn' : m.user.name} · ${ago(m.createdAt)}`}
+    <button type="button" className={`${active ? 'on' : ''} ${m.optimistic ? 'optimistic' : ''}`} title={`${m.mine ? 'Bạn' : m.user.name} · ${ago(m.createdAt)}`}
       onClick={() => onPick(idx)}>
-      <img src={thumb(m.image)} alt="" loading="lazy" decoding="async" draggable="false" />
+      <img src={m.optimistic ? m.image : thumb(m.image)} alt="" loading="lazy" decoding="async" draggable="false" />
       {m.video ? <span className="vid"><Icon name="play" /></span> : null}
+      {m.optimistic ? (
+        <span className={`opt-pill ${m.outboxStatus || 'uploading'}`}>
+          {m.outboxStatus === 'failed' ? 'Lỗi' : m.outboxStatus === 'queued' ? 'Chờ' : 'Gửi…'}
+        </span>
+      ) : null}
     </button>
   );
 });
@@ -151,11 +170,15 @@ export function Home({ under }) {
   const alive = useRef(true);
   const player = useRef(null);
 
+  const allOutbox = outboxStore.use((s) => s.items);
+  const myOutbox = useMemo(() => allOutbox.filter((it) => it.uid === user?.uid), [allOutbox, user?.uid]);
   const hiddenSet = useMemo(() => new Set(Array.isArray(settings.hiddenMoments) ? settings.hiddenMoments : []), [settings.hiddenMoments]);
   const visible = useMemo(() => {
     const base = hiddenSet.size ? moments.filter((m) => !hiddenSet.has(m.id)) : moments;
-    return filterUid ? base.filter((m) => m.user.uid === filterUid) : base;
-  }, [moments, filterUid, hiddenSet]);
+    const optList = myOutbox.map((it) => it.tempMoment).filter(Boolean);
+    const merged = optList.length ? [...optList, ...base] : base;
+    return filterUid ? merged.filter((m) => m.user.uid === filterUid) : merged;
+  }, [moments, myOutbox, filterUid, hiddenSet]);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const current = index > 0 ? visible[index - 1] : null;
@@ -213,8 +236,12 @@ export function Home({ under }) {
       else if (prev.syncing && !silent) ui.success('Đã đồng bộ xong lịch sử');
     } catch (err) {
       if (err.status === 401 || !alive.current) return;
-      if (!momentsRef.current.length) setFeed((f) => ({ ...f, loaded: true, error: err.message }));
-      else if (!silent) ui.error(err.message);
+      const wakeErr = appStore.get().wakingUp || err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+      if (!momentsRef.current.length) {
+        if (!wakeErr) setFeed((f) => ({ ...f, loaded: true, error: err.message }));
+      } else if (!silent && !wakeErr) {
+        ui.error(err.message);
+      }
     }
   }, [mergeMoments, reloadLoaded]);
 
@@ -239,8 +266,20 @@ export function Home({ under }) {
 
   useEffect(() => {
     alive.current = true;
+    const uid = appStore.get().user?.uid;
+    // Instant Cached Boot: hydrate IndexedDB snapshot right away if localStorage cache was empty
+    if (uid) {
+      readAccountSnapshot(uid).then((snap) => {
+        if (!alive.current || !snap?.moments?.length) return;
+        if (!momentsRef.current.length) {
+          mergeMoments(snap.moments);
+          setFeed((f) => ({ ...f, loaded: true, total: Math.max(f.total, snap.total || snap.moments.length) }));
+        }
+      }).catch(() => {});
+      hydrateOutboxForUser(uid, appStore.get().user);
+    }
     // Stagger startup calls so the server prioritizes /api/feed + first media on constrained CPUs
-    loadFeed();
+    loadFeed({ silent: !!appStore.get().wakingUp });
     const canChat = () => siteConfigStore.get().features.chat || appStore.get().isAdmin;
     const tFriends = setTimeout(() => { if (alive.current) loadFriends(); }, 350);
     const tUnread = setTimeout(() => { if (alive.current && canChat()) loadUnread(); }, 900);
@@ -253,16 +292,29 @@ export function Home({ under }) {
     const notifPoll = setInterval(() => {
       if (!document.hidden) loadNotifications();
     }, NOTIF_POLL_MS);
-    // back online (or the server answers again): refresh everything on screen at once
-    const onReconnect = () => { loadFeed({ silent: true }); if (canChat()) loadUnread(); loadNotifications(); loadFriends(); refreshMe(); };
+    // back online (or the server answers again): refresh everything & auto-flush IndexedDB Outbox!
+    const onOnlineFlush = () => {
+      const curUid = appStore.get().user?.uid;
+      if (curUid) flushPendingOutbox(curUid);
+    };
+    const onReconnect = () => {
+      onOnlineFlush();
+      loadFeed({ silent: true });
+      if (canChat()) loadUnread();
+      loadNotifications();
+      loadFriends();
+      refreshMe();
+    };
     // back to the app after a while (e.g. from the iPhone app): pick up profile / friend changes
     let hiddenAt = 0;
     const onVisible = () => {
       if (document.hidden) { hiddenAt = Date.now(); return; }
       if (hiddenAt && Date.now() - hiddenAt > 60000) { refreshMe(); loadFriends(); }
+      onOnlineFlush();
     };
     document.addEventListener('visibilitychange', onVisible);
     const profilePoll = setInterval(() => { if (!document.hidden) refreshMe(); }, 5 * 60 * 1000);
+    window.addEventListener('online', onOnlineFlush);
     window.addEventListener(RECONNECT_EVENT, onReconnect);
     return () => {
       alive.current = false;
@@ -273,11 +325,12 @@ export function Home({ under }) {
       clearInterval(poll);
       clearInterval(notifPoll);
       clearTimeout(syncTimer.current);
+      window.removeEventListener('online', onOnlineFlush);
       window.removeEventListener(RECONNECT_EVENT, onReconnect);
       document.removeEventListener('visibilitychange', onVisible);
       clearInterval(profilePoll);
     };
-  }, [loadFeed]);
+  }, [loadFeed, mergeMoments]);
 
   /* ------------------------------------------------ paging */
   const goTo = useCallback((i, smooth = true) => {
@@ -381,7 +434,7 @@ export function Home({ under }) {
   }, []);
 
   useEffect(() => {
-    if (!current || covered) return undefined;
+    if (!current || covered || current.optimistic) return undefined;
     if (current.mine) {
       loadActivity(current.id);
       const t = setInterval(() => { if (!document.hidden) loadActivity(current.id); }, ACTIVITY_POLL_MS);
@@ -649,8 +702,17 @@ export function Home({ under }) {
       writeFeedCache(appStore.get().user?.uid, next, nextTotal);
       return next;
     });
+    vibrate([10, 30, 10]);
     ui.success('Đã gửi khoảnh khắc');
   }, []);
+
+  useEffect(() => {
+    registerOutboxPostedHandler(onPosted);
+    return () => registerOutboxPostedHandler(null);
+  }, [onPosted]);
+
+  const activeOutbox = myOutbox[0] || null;
+  const outboxCount = myOutbox.length;
 
   /* ------------------------------------------------ render */
   const who = filterUid && (filterUid === user.uid ? { uid: user.uid, name: 'Bạn', badge: showGoldBadge ? 'locket_gold' : null } : friends.find((f) => f.uid === filterUid));
@@ -689,13 +751,50 @@ export function Home({ under }) {
         '--cam-vf-btn-border': camTheme.vfBtnBorder || 'rgba(255, 255, 255, 0.16)',
       }}
     >
+      {activeOutbox ? (
+        <div className={`outbox-bar ${activeOutbox.status}`} role="status" aria-live="polite">
+          {activeOutbox.previewUrl ? (
+            <img className="ob-thumb" src={activeOutbox.previewUrl} alt="" />
+          ) : (
+            <span className="ob-thumb ob-ph"><Icon name="camera" /></span>
+          )}
+          <div className="ob-info">
+            <b>
+              {activeOutbox.status === 'uploading'
+                ? `Đang gửi${outboxCount > 1 ? ` (${outboxCount})` : ''} · ${Math.round((activeOutbox.progress || 0) * 100)}%`
+                : activeOutbox.status === 'processing'
+                  ? 'Đang xử lý & đăng lên Locket…'
+                  : activeOutbox.status === 'queued'
+                    ? `Đã lưu tạm${outboxCount > 1 ? ` (${outboxCount})` : ''} · Chờ mạng`
+                    : 'Không gửi được khoảnh khắc'}
+            </b>
+            {activeOutbox.error ? <small>{activeOutbox.error}</small> : null}
+          </div>
+          {activeOutbox.status === 'queued' || activeOutbox.status === 'failed' ? (
+            <div className="ob-actions">
+              <button type="button" className="ob-retry" onClick={() => sendOutboxItem(activeOutbox.id)}>Thử lại</button>
+              <button type="button" className="ob-x" aria-label="Hủy gửi" onClick={() => discardOutboxItem(activeOutbox.id)}>
+                <Icon name="closeSm" />
+              </button>
+            </div>
+          ) : (
+            <span className="spinner sm" aria-hidden="true" />
+          )}
+          <span className="ob-track" aria-hidden="true">
+            <i
+              className={activeOutbox.status === 'processing' ? 'indeterminate' : ''}
+              style={{ width: activeOutbox.status === 'uploading' ? `${Math.max(8, Math.round((activeOutbox.progress || 0) * 100))}%` : activeOutbox.status === 'processing' ? '100%' : '0%' }}
+            />
+          </span>
+        </div>
+      ) : null}
       {pullDist > 20 || refreshing ? (
         <div className="ptr-pill" role="status">
           {refreshing ? <><span className="spinner" /> Đang làm mới…</> : pullDist >= 72 ? 'Thả ra để làm mới' : 'Kéo xuống để làm mới'}
         </div>
       ) : null}
       <div className="pager" ref={pagerRef} onScroll={onScroll} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
-        <CameraPage active={index === 0 && !covered} latest={moments[0]} secondLatest={moments[1]} onPreviewChange={setPreviewing} onPosted={onPosted} onOpenHistory={() => goTo(1)} />
+        <CameraPage active={index === 0 && !covered} latest={visible[0] || moments[0]} secondLatest={visible[1] || moments[1]} onPreviewChange={setPreviewing} onOpenHistory={() => goTo(1)} />
         {visible.length
           ? visible.map((m, i) => (
             (i + 1 >= index - 1 && i + 1 <= index + 3) ? (

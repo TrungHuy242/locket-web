@@ -1079,3 +1079,125 @@ async def generate_ai_look(
                         cropped.save(out_buf, "JPEG", quality=92)
                         return out_buf.getvalue()
     raise RuntimeError(last_err)
+
+
+# --------------------------------------------------------------------------- Gemini AI Smart Caption Suggestions
+_CAPTION_TONE_META = [
+    ("funny", "Hài hước"),
+    ("chill", "Chill"),
+    ("cute", "Dễ thương"),
+    ("genz", "Gen Z"),
+]
+
+
+async def suggest_captions(image_bytes: bytes, api_key: str) -> list[dict]:
+    """Analyze a freshly captured photo via Gemini and return 4 natural Vietnamese captions
+    (hài hước, chill, dễ thương, gen Z)."""
+    import base64
+    import io
+    import json
+    from PIL import Image, ImageOps
+
+    if not api_key:
+        raise LookupError("Chưa cấu hình khóa API Gemini trong trang Quản trị.")
+
+    try:
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+        img.thumbnail((768, 768), Image.Resampling.LANCZOS)
+        in_buf = io.BytesIO()
+        img.save(in_buf, "JPEG", quality=85)
+    except Exception as exc:
+        raise ValueError("Ảnh không hợp lệ để phân tích gợi ý chú thích.") from exc
+
+    b64_in = base64.b64encode(in_buf.getvalue()).decode("ascii")
+    prompt = (
+        "Bạn là trợ lý viết caption cho ứng dụng Locket bằng tiếng Việt cực kỳ tự nhiên, gần gũi như bạn thân nhắn cho nhau. "
+        "Hãy quan sát kỹ bức ảnh này và trả về DUY NHẤT một mảng JSON gồm đúng 4 đối tượng với 4 sắc thái lần lượt: "
+        "funny (Hài hước), chill (Chill), cute (Dễ thương), genz (Gen Z). "
+        'Định dạng chính xác: [{"tone":"funny","label":"Hài hước","text":"..."},'
+        '{"tone":"chill","label":"Chill","text":"..."},'
+        '{"tone":"cute","label":"Dễ thương","text":"..."},'
+        '{"tone":"genz","label":"Gen Z","text":"..."}]. '
+        "Mỗi caption ngắn gọn dưới 65 ký tự, tự nhiên, sát chi tiết trong ảnh và có 1 emoji phù hợp. Không giải thích thêm."
+    )
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_in}},
+                    {"text": prompt},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.9,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    last_err = "Không nhận được gợi ý từ Gemini AI."
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=6.0)) as client:
+        for mdl in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
+            res = await client.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+            if res.status_code == 404 and mdl != models[-1]:
+                continue
+            if res.status_code in (401, 403):
+                raise PermissionError("Khóa API Gemini không hợp lệ hoặc bị từ chối quyền truy cập.")
+            if res.status_code == 429:
+                raise RuntimeError("Hạn mức API Gemini đang tạm đầy, vui lòng thử lại sau ít giây.")
+            if res.status_code != 200:
+                last_err = f"Gemini HTTP {res.status_code}"
+                continue
+
+            body = res.json()
+            raw_text = ""
+            for cand in body.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts") or []:
+                    if isinstance(part.get("text"), str) and part["text"].strip():
+                        raw_text = part["text"].strip()
+                        break
+                if raw_text:
+                    break
+
+            if not raw_text:
+                continue
+
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
+            parsed = None
+            try:
+                parsed = json.loads(cleaned)
+            except Exception:
+                m = re.search(r"\[[\s\S]*\]", cleaned)
+                if m:
+                    try:
+                        parsed = json.loads(m.group(0))
+                    except Exception:
+                        parsed = None
+
+            if isinstance(parsed, dict) and isinstance(parsed.get("suggestions"), list):
+                parsed = parsed["suggestions"]
+
+            if isinstance(parsed, list):
+                out: list[dict] = []
+                for idx, item in enumerate(parsed[:4]):
+                    default_tone, default_label = _CAPTION_TONE_META[min(idx, len(_CAPTION_TONE_META) - 1)]
+                    if isinstance(item, dict):
+                        text = str(item.get("text") or item.get("caption") or "").strip().strip('"')[:90]
+                        tone = str(item.get("tone") or default_tone).strip()[:20] or default_tone
+                        label = str(item.get("label") or default_label).strip()[:24] or default_label
+                    else:
+                        text = str(item or "").strip().strip('"')[:90]
+                        tone, label = default_tone, default_label
+                    if text:
+                        out.append({"tone": tone, "label": label, "text": text})
+                if out:
+                    return out[:4]
+
+    raise RuntimeError(last_err)

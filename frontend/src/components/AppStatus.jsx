@@ -3,6 +3,7 @@
 import { Component, useEffect, useRef, useState } from 'react';
 import { Icon } from '../lib/icons.jsx';
 import { applyUpdate, isIOS, isIOSSafari, promptInstall, pwaStore } from '../lib/pwa.js';
+import { useApp } from '../store.js';
 import { ui } from '../ui/overlays.jsx';
 import { Button, StateView } from '../ui/kit.jsx';
 
@@ -53,6 +54,7 @@ export function AppStatus({ banner = true, showInstall = false }) {
   const updateReady = pwaStore.use((s) => s.updateReady);
   const installed = pwaStore.use((s) => s.installed);
   const installEvent = pwaStore.use((s) => s.installEvent);
+  const wakingUp = useApp((s) => s.wakingUp);
   const [installDismissed, setInstallDismissed] = useState(isInstallDismissed);
   const [updateHidden, setUpdateHidden] = useState(false);
   const down = !online || serverDown;
@@ -62,17 +64,17 @@ export function AppStatus({ banner = true, showInstall = false }) {
     if (down) { wasDown.current = true; return; }
     if (wasDown.current) {
       wasDown.current = false;
-      ui.success('Đã kết nối lại');
+      if (!wakingUp) ui.success('Đã kết nối lại');
       window.dispatchEvent(new Event(RECONNECT_EVENT));   // screens reload what they show
     }
-  }, [down]);
+  }, [down, wakingUp]);
 
   const dismissInstall = () => {
     setInstallDismissed(true);
     try { localStorage.setItem(INSTALL_DISMISS_KEY, String(Date.now())); } catch { /* ignore */ }
   };
 
-  const canShowInstall = showInstall && !installed && !installDismissed && !down && !updateReady && (!!installEvent || isIOS);
+  const canShowInstall = showInstall && !installed && !installDismissed && !down && !wakingUp && !updateReady && (!!installEvent || isIOS);
 
   const onInstallClick = async () => {
     if (installEvent) {
@@ -86,10 +88,16 @@ export function AppStatus({ banner = true, showInstall = false }) {
 
   return (
     <>
-      {down && banner ? (
+      {wakingUp && banner ? (
+        <div className="wake-pill" role="status" aria-live="polite">
+          <i className="wake-dot" aria-hidden="true" />
+          <span>{online ? 'Đang đồng bộ ngầm với máy chủ…' : 'Ngoại tuyến · Đang xem bản lưu'}</span>
+        </div>
+      ) : null}
+      {down && banner && !wakingUp ? (
         <div className="net-banner" role="status">
           <Icon name="info" />
-          <span>{!online ? 'Không có kết nối mạng. Sẽ tự cập nhật khi có mạng trở lại.' : 'Không kết nối được máy chủ. Đang thử lại…'}</span>
+          <span>{!online ? 'Không có kết nối mạng. Sẽ tự cập nhật khi có mạng trở lại.' : 'Đang kết nối lại với máy chủ…'}</span>
         </div>
       ) : null}
       {updateReady && !updateHidden ? (

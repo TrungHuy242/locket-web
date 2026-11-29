@@ -26,6 +26,8 @@ from .providers.base import ProviderError
 
 LOCKET_MAX_BYTES = 6_291_455          # Firebase Storage rule on the locket-video bucket (6 MB)
 TARGET_BYTES = 5_500_000              # keep normalized 15s clips safely under Locket's 6 MB upload ceiling
+VOICE_TARGET_BYTES = 4_800_000        # Voice Locket MP4 target (strictly under 5 MB)
+VOICE_MAX_SECONDS = 10.0
 SIDE = 720                            # fast 720x720 square H.264/AAC (< 0.5s ffmpeg transcode)
 MAX_SECONDS = 15
 MAX_DURATION = MAX_SECONDS
@@ -129,6 +131,116 @@ def normalize_for_locket(source: Union[bytes, Path, str], mirror: bool = False,
             raise ProviderError("Không xử lý được video này.", 422)
         if os.path.getsize(dst) > LOCKET_MAX_BYTES:
             raise ProviderError("Video quá lớn so với giới hạn 6 MB của Locket.", 413)
+        with open(dst, "rb") as fh:
+            return fh.read()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def compose_voice_locket(
+    image_bytes: bytes,
+    audio_source: Union[bytes, Path, str],
+    max_seconds: float = VOICE_MAX_SECONDS,
+) -> bytes:
+    """Combine a static square photo + dynamic golden audio waveform (showwaves) + voice clip
+    into a 720x720 H.264/AAC MP4 strictly under 5 MB for Voice Locket."""
+    import io
+    from PIL import Image, ImageOps
+
+    exe = ffmpeg_path()
+    if not exe:
+        raise ProviderError("Máy chủ chưa có ffmpeg để tạo Voice Locket.", 501)
+    if not image_bytes:
+        raise ProviderError("Thiếu ảnh nền cho Voice Locket.", 422)
+
+    work = tempfile.mkdtemp(prefix="locket-voice-")
+    img_path = os.path.join(work, "still.jpg")
+    dst = os.path.join(work, "voice.mp4")
+    try:
+        try:
+            im = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+            w, h = im.size
+            side = min(w, h)
+            im = im.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
+            im = im.resize((SIDE, SIDE), Image.Resampling.LANCZOS)
+            im.save(img_path, "JPEG", quality=92)
+        except Exception as exc:
+            raise ProviderError("Ảnh nền Voice Locket không hợp lệ.", 422) from exc
+
+        if isinstance(audio_source, (Path, str)):
+            aud_path = str(audio_source)
+        else:
+            aud_path = os.path.join(work, "voice.bin")
+            with open(aud_path, "wb") as fh:
+                fh.write(audio_source)
+
+        info = probe(aud_path)
+        if not info.get("audio") and not info.get("duration"):
+            raise ProviderError("Không đọc được tệp ghi âm Voice Locket.", 422)
+        dur = min(max(float(info.get("duration") or max_seconds), 0.6), float(max_seconds))
+
+        # Dynamic golden waveform overlaid smoothly on a soft dark bottom bar
+        wave_w = int(SIDE * 0.84)
+        wave_h = 104
+        bar_y = SIDE - wave_h - 46
+        fc = (
+            f"[0:v]scale={SIDE}:{SIDE},format=rgba,"
+            f"drawbox=x=38:y={bar_y - 10}:w={SIDE - 76}:h={wave_h + 20}:color=black@0.48:t=fill[bg];"
+            f"[1:a]aformat=channel_layouts=mono,showwaves=s={wave_w}x{wave_h}:mode=cline:rate=25:colors=0xF5B841:scale=sqrt,format=rgba[sw];"
+            f"[bg][sw]overlay=(W-w)/2:{bar_y}:shortest=1,format=yuv420p[v]"
+        )
+        cmd_waves = [
+            exe, "-y",
+            "-loop", "1", "-framerate", "25", "-i", img_path,
+            "-i", aud_path,
+            "-t", f"{dur:.3f}",
+            "-filter_complex", fc,
+            "-map", "[v]", "-map", "1:a:0",
+            "-c:v", "libx264", "-threads", str(config.FFMPEG_THREADS),
+            "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24",
+            "-c:a", "aac", "-b:a", "96k",
+            "-movflags", "+faststart", "-shortest",
+            dst,
+        ]
+        ok = _run(cmd_waves, timeout=120)
+        if not ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            # Fallback without showwaves if a stripped ffmpeg build lacks the audio visualizer filter
+            cmd_plain = [
+                exe, "-y",
+                "-loop", "1", "-framerate", "25", "-i", img_path,
+                "-i", aud_path,
+                "-t", f"{dur:.3f}",
+                "-vf", f"scale={SIDE}:{SIDE}",
+                "-c:v", "libx264", "-threads", str(config.FFMPEG_THREADS),
+                "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "fastdecode", "-crf", "24",
+                "-c:a", "aac", "-b:a", "96k",
+                "-movflags", "+faststart", "-shortest",
+                dst,
+            ]
+            ok = _run(cmd_plain, timeout=120)
+
+        if ok and os.path.exists(dst) and os.path.getsize(dst) > VOICE_TARGET_BYTES:
+            kbps = max(280, int(VOICE_TARGET_BYTES * 8 / max(dur, 1.0) / 1000) - 96)
+            cmd_fit = [
+                exe, "-y",
+                "-loop", "1", "-framerate", "25", "-i", img_path,
+                "-i", aud_path,
+                "-t", f"{dur:.3f}",
+                "-filter_complex", fc,
+                "-map", "[v]", "-map", "1:a:0",
+                "-c:v", "libx264", "-threads", str(config.FFMPEG_THREADS),
+                "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "fastdecode",
+                "-b:v", f"{kbps}k", "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k",
+                "-c:a", "aac", "-b:a", "96k",
+                "-movflags", "+faststart", "-shortest",
+                dst,
+            ]
+            _run(cmd_fit, timeout=120)
+
+        if not ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            raise ProviderError("Không ghép được Voice Locket từ ảnh và ghi âm.", 422)
+        if os.path.getsize(dst) > LOCKET_MAX_BYTES:
+            raise ProviderError("Voice Locket vượt quá giới hạn dung lượng của Locket.", 413)
         with open(dst, "rb") as fh:
             return fh.read()
     finally:

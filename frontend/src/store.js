@@ -1,6 +1,7 @@
 // Account-wide data shared by several screens: who I am, my friends, unread messages, navigation.
 import { api } from './api.js';
 import { createStore } from './lib/createStore.js';
+import { clearAccountSnapshot, clearBootUser, saveAccountSnapshot } from './lib/outbox.js';
 import { getSettings } from './lib/settings.js';
 import { getAppName, siteConfigStore } from './lib/siteConfig.js';
 import { ui } from './ui/overlays.jsx';
@@ -23,14 +24,17 @@ export function readFeedCache(uid) {
 
 export function writeFeedCache(uid, moments, total) {
   if (!uid || !Array.isArray(moments)) return;
+  const clean = moments.filter((m) => m && !m.optimistic).slice(0, 30);
+  const tot = Number(total) || clean.length;
   try {
     localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({
       uid,
-      total: Number(total) || moments.length,
-      moments: moments.slice(0, 30),
+      total: tot,
+      moments: clean,
       savedAt: Date.now(),
     }));
   } catch { /* quota / private mode */ }
+  saveAccountSnapshot(uid, { moments: clean, total: tot }).catch(() => {});
 }
 
 export function clearFeedCache() {
@@ -65,6 +69,7 @@ function fireBrowserAlert(title, body, tag) {
 export const appStore = createStore({
   user: null,
   isAdmin: false,
+  wakingUp: false,        // true while showing Instant Cached Boot data & waiting for Render to wake up
   friends: [],
   incoming: [],
   outgoing: [],
@@ -97,8 +102,18 @@ export async function loadFriends() {
   try {
     const data = await api.friends();
     appStore.set({ friends: data.friends, incoming: data.incoming, outgoing: data.outgoing, blocked: data.blocked || [], friendsLoaded: true });
+    const uid = appStore.get().user?.uid;
+    if (uid) {
+      saveAccountSnapshot(uid, {
+        friends: data.friends,
+        incoming: data.incoming,
+        outgoing: data.outgoing,
+        blocked: data.blocked || [],
+      }).catch(() => {});
+    }
   } catch (err) {
-    if (err.status !== 401) ui.error(err.message);
+    const quiet = err.status === 401 || appStore.get().wakingUp || err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
+    if (!quiet) ui.error(err.message);
   }
 }
 
@@ -121,10 +136,15 @@ export async function loadUnread() {
       msgAlertPrimed = true;
       lastMsgAlertAt = newestUnread?.lastAt || Date.now();
     }
+    const unreadTotal = conversations.reduce((sum, c) => sum + (c.unread || 0), 0);
     appStore.set({
       conversations,
-      unread: conversations.reduce((sum, c) => sum + (c.unread || 0), 0),
+      unread: unreadTotal,
     });
+    const uid = appStore.get().user?.uid;
+    if (uid) {
+      saveAccountSnapshot(uid, { conversations, unread: unreadTotal }).catch(() => {});
+    }
     return conversations;
   } catch {
     return null;
@@ -194,6 +214,7 @@ export async function markNotificationsRead(ids, all = false) {
 }
 
 export function resetApp({ clearCache = true } = {}) {
+  const prevUid = appStore.get().user?.uid;
   clearTimeout(notifRetryTimer);
   notifRetryTimer = 0;
   ++notifSeq;
@@ -202,9 +223,13 @@ export function resetApp({ clearCache = true } = {}) {
   lastMsgAlertAt = 0;
   lastNotifAlertId = null;
   chatDrafts.clear();
-  if (clearCache) clearFeedCache();
+  if (clearCache) {
+    clearFeedCache();
+    clearBootUser();
+    if (prevUid) clearAccountSnapshot(prevUid).catch(() => {});
+  }
   appStore.set({
-    user: null, isAdmin: false, friends: [], incoming: [], outgoing: [], blocked: [], friendsLoaded: false,
+    user: null, isAdmin: false, wakingUp: false, friends: [], incoming: [], outgoing: [], blocked: [], friendsLoaded: false,
     conversations: null, memoriesCache: null, unread: 0,
     notifications: null, notifUnread: 0, notifError: null, homeView: 'camera',
   });

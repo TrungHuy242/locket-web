@@ -356,6 +356,20 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
     if (stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, outbox, meta.read]);
 
+  // iOS Safari virtual keyboard: keep the latest message visible above the composer when visualViewport shrinks
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const onResize = () => {
+      const el = threadRef.current;
+      if (el && stick.current) {
+        requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+      }
+    };
+    vv.addEventListener('resize', onResize);
+    return () => vv.removeEventListener('resize', onResize);
+  }, []);
+
   const onScroll = () => {
     const el = threadRef.current;
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
