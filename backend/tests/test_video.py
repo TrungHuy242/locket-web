@@ -62,7 +62,7 @@ def test_normalize_uses_fast_720_ultrafast_crf24_flags(monkeypatch, tmp_path):
     monkeypatch.setattr(
         video,
         "probe",
-        lambda path: {"width": 1080, "height": 1920, "codec": "vp8", "duration": 4.2, "audio": True},
+        lambda path: {"width": 1080, "height": 1920, "codec": "vp8", "duration": 25.0, "audio": True},
     )
     captured_cmds: list[list[str]] = []
 
@@ -77,14 +77,17 @@ def test_normalize_uses_fast_720_ultrafast_crf24_flags(monkeypatch, tmp_path):
     src = tmp_path / "rec.webm"
     src.write_bytes(b"\x1a\x45\xdf\xa3" + b"\x00" * 512)
 
-    out = video.normalize_for_locket(src, mirror=True)
+    out = video.normalize_for_locket(src, mirror=True, length=20.0)
     assert out.startswith(b"\x00\x00\x00\x18ftypmp42")
     assert len(captured_cmds) == 1
     cmd = captured_cmds[0]
+    assert "-t" in cmd and cmd[cmd.index("-t") + 1] == "15.000"
     assert "-vf" in cmd and "crop='min(iw,ih)':'min(iw,ih)',scale=720:720,hflip" in cmd
     assert "-preset" in cmd and cmd[cmd.index("-preset") + 1] == "ultrafast"
     assert "-crf" in cmd and cmd[cmd.index("-crf") + 1] == "24"
     assert "-tune" in cmd and cmd[cmd.index("-tune") + 1] == "fastdecode"
     assert "-movflags" in cmd and cmd[cmd.index("-movflags") + 1] == "+faststart"
     assert video.SIDE == 720
-    assert video.TARGET_BYTES < 4 * 1024 * 1024
+    assert video.MAX_SECONDS == 15
+    assert video.MAX_DURATION == 15
+    assert video.TARGET_BYTES < video.LOCKET_MAX_BYTES

@@ -513,7 +513,7 @@ const INFO_PAGES = {
     items: [
       [
         'Chụp ảnh, Zoom 2 ngón & Lấy nét chạm',
-        'Chạm nút chụp để chụp ảnh hoặc nhấn giữ để quay video. Dùng 2 ngón tay chụm/phóng trực tiếp trên khung ngắm để zoom mượt; chạm bất kỳ điểm nào trên khung ngắm để hiện khung lấy nét vàng và kéo thanh trượt độ sáng dọc ngay bên cạnh.',
+        'Chạm nút chụp để chụp ảnh hoặc nhấn giữ để quay video tối đa 15 giây (viền vàng chạy quanh khung ngắm). Dùng 2 ngón tay chụm/phóng trực tiếp trên khung ngắm để zoom mượt; chạm bất kỳ điểm nào trên khung ngắm để hiện khung lấy nét vàng và kéo thanh trượt độ sáng dọc ngay bên cạnh.',
       ],
       [
         'Nút ✨ Công cụ sáng tạo & Hẹn giờ chụp',

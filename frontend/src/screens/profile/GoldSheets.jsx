@@ -319,7 +319,7 @@ const OFFICIAL_GOLD_PERKS = [
   { kind: 'themes', title: 'Chủ đề máy ảnh', desc: 'Nhuộm nền toàn màn hình Camera & khung viền Gold Luxe, Berry, Coquette', action: 'themes' },
   { kind: 'icons', title: 'Biểu tượng ứng dụng', desc: 'Tùy biến 36 biểu tượng Locket đẳng cấp trên Màn hình chính', action: 'icons' },
   { kind: 'streak', title: 'Khôi phục chuỗi', desc: 'Giữ vững chuỗi ngày đăng khi bạn lỡ quên chụp một ngày', action: 'streak' },
-  { kind: 'video', title: 'Video dài hơn', desc: 'Quay và chia sẻ các đoạn video khoảnh khắc sắc nét dài hơn' },
+  { kind: 'video', title: 'Video dài hơn', desc: 'Quay và chia sẻ video khoảnh khắc sắc nét lên tới 15 giây' },
   { kind: 'roll', title: 'Tải từ thư viện', desc: 'Đăng ảnh & video có sẵn trực tiếp từ cuộn camera của bạn' },
   { kind: 'friends', title: 'Không giới hạn bạn bè', desc: 'Kết nối thả ga với tất cả bạn bè và người thân yêu' },
   { kind: 'noads', title: 'Không quảng cáo', desc: 'Trải nghiệm Locket thuần khiết, không bao giờ bị làm phiền' },

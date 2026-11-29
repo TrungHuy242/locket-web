@@ -2,10 +2,10 @@
 
 export const PHOTO_SIZE = 1020;
 export const VIDEO_SIZE = 720;
-export const VIDEO_BITRATE = 2_200_000;
+export const VIDEO_BITRATE = 1_900_000;
 export const AUDIO_BITRATE = 96_000;
-export const MAX_RECORD_MS = 10000;
-export const CLIP_S = MAX_RECORD_MS / 1000;       // longest clip, recorded or cut from the library
+export const MAX_RECORD_MS = 15000;
+export const CLIP_S = MAX_RECORD_MS / 1000;       // longest clip (15s), recorded or cut from the library
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;  // server upload limit for library videos
 export const BOOTH_SIZE = 1200;                   // photobooth shots are kept square at this size, cropped when composed
 export const BOOTH_KEY = 'locket.booth.v1';

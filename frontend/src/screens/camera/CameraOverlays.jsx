@@ -475,8 +475,8 @@ export function PreviewLayers({
       {preview.library && preview.duration > CLIP_S + 0.05 ? (
         <div className="trim-bar" data-when="preview" onPointerUp={(e) => e.stopPropagation()}>
           <input type="range" min={0} max={Math.max(0, preview.duration - CLIP_S)} step={0.1} value={trimStart}
-            aria-label="Chọn đoạn 10 giây" onChange={(e) => onTrim(Number(e.target.value))} />
-          <span>Đoạn {mmss(trimStart)} – {mmss(trimStart + CLIP_S)} / {mmss(preview.duration)}</span>
+            aria-label={`Chọn đoạn ${CLIP_S} giây`} onChange={(e) => onTrim(Number(e.target.value))} />
+          <span>Đoạn {CLIP_S}s: {mmss(trimStart)} – {mmss(trimStart + CLIP_S)} / {mmss(preview.duration)}</span>
         </div>
       ) : null}
     </>

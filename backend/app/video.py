@@ -24,10 +24,11 @@ import requests
 from . import cache, config
 from .providers.base import ProviderError
 
-LOCKET_MAX_BYTES = 6_291_455          # Firebase Storage rule on the locket-video bucket
-TARGET_BYTES = 3_900_000              # keep normalized clips comfortably under 4 MB for fast upload
+LOCKET_MAX_BYTES = 6_291_455          # Firebase Storage rule on the locket-video bucket (6 MB)
+TARGET_BYTES = 5_500_000              # keep normalized 15s clips safely under Locket's 6 MB upload ceiling
 SIDE = 720                            # fast 720x720 square H.264/AAC (< 0.5s ffmpeg transcode)
 MAX_SECONDS = 15
+MAX_DURATION = MAX_SECONDS
 
 _locks: dict = {}
 _locks_guard = threading.Lock()
@@ -69,7 +70,7 @@ def _run(cmd: list, timeout: int = 240) -> bool:
 
 def normalize_for_locket(source: Union[bytes, Path, str], mirror: bool = False,
                          start: float = 0.0, length: float = 0.0) -> bytes:
-    """Square 720x720 H.264/AAC MP4 with ultrafast + fastdecode + faststart, kept under 4 MB.
+    """Square 720x720 H.264/AAC MP4 (up to 15s) with ultrafast + fastdecode + faststart, under Locket's 6 MB limit.
     `source` may be raw bytes or a path on disk (preferred for large uploads so RAM stays low).
     `start` / `length` (seconds) cut a clip out of a longer video picked from the library."""
     exe = ffmpeg_path()

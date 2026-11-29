@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote, urlparse
 import requests
 
 from .. import config, user_prefs
-from ..video import normalize_for_locket
+from ..video import MAX_DURATION, normalize_for_locket
 from .base import AuthExpired, ProviderError
 from .live_common import (
     OWNER_IN_URL,
@@ -741,8 +741,9 @@ class MomentsMixin:
                     overlay_meta: Optional[dict] = None) -> dict:
         self._token()
         if video:
-            # browsers record WebM/MP4 in any shape; Locket stores square MP4 under 6 MB
-            video = normalize_for_locket(video, mirror=mirror_video, start=video_start, length=video_length)
+            # browsers record WebM/MP4 in any shape; Locket stores 720x720 square MP4 (max 15s) under 6 MB
+            clip_len = min(float(video_length), MAX_DURATION) if video_length and video_length > 0 else MAX_DURATION
+            video = normalize_for_locket(video, mirror=mirror_video, start=video_start, length=clip_len)
         # private = Locket's "sent to self only": nobody else receives the moment
         kwargs = {"caption": caption or "", "recipients": None if private else (recipients or None),
                   "is_private": bool(private)}

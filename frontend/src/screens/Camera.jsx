@@ -1,7 +1,6 @@
-// Camera page: live viewfinder (getUserMedia), tap = photo, hold = video (MediaRecorder), photos and
-// videos from the device library (long clips get a 10-second trim window), preview with sound, caption
-// style and recipients, then posting to Locket. Sizes match what the iPhone app stores: photos 1020x1020,
-// clips 1080x1080 (the server encodes the final WebP / MP4 once, at high quality).
+// Camera page: live viewfinder (getUserMedia), tap = photo, hold = video (up to 15s, MediaRecorder), photos and
+// videos from the device library (long clips get a 15-second trim window), preview with sound, caption
+// style and recipients, then posting to Locket. Photos 1020x1020 WebP, clips 720x720 H.264/AAC MP4.
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Icon } from '../lib/icons.jsx';
@@ -104,7 +103,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [iosPermTip, setIosPermTip] = useState(false);
   const [recording, setRecording] = useState(false);
   const [preview, setPreview] = useState(null);        // { image, video?, mirrorVideo, imageUrl, videoUrl, clip? }
-  const [trimStart, setTrimStart] = useState(0);       // library clips: where the 10-second window begins
+  const [trimStart, setTrimStart] = useState(0);       // library clips: where the 15-second window begins
   const [soundOn, setSoundOn] = useState(false);
   const [loadingFile, setLoadingFile] = useState(false);
   const clipRef = useRef(null);                        // detached <video> of the library clip
