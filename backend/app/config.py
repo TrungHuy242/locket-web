@@ -152,6 +152,14 @@ THUMBS_MAX_BYTES = _int_env("LOCKET_THUMBS_MAX_MB", 150, minimum=10) * 1024 * 10
 VIDEO_CACHE_MAX_BYTES = _int_env("LOCKET_VIDEO_CACHE_MAX_MB", 500, minimum=20) * 1024 * 1024
 FFMPEG_THREADS = _int_env("LOCKET_FFMPEG_THREADS", 2, minimum=1)
 
+# Default Gemini model alias (avoids retired versioned names returning HTTP 404)
+GEMINI_DEFAULT_MODEL = "gemini-flash-latest"
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", GEMINI_DEFAULT_MODEL).strip() or GEMINI_DEFAULT_MODEL
+
+
+def get_gemini_default_model() -> str:
+    return os.environ.get("GEMINI_MODEL", "").strip() or GEMINI_MODEL
+
 # Optional persistent state sync to a PRIVATE Hugging Face Dataset (for ephemeral free PaaS containers)
 HF_REPO = os.environ.get("LOCKET_HF_REPO", "").strip()
 HF_TOKEN = (os.environ.get("LOCKET_HF_TOKEN") or os.environ.get("HF_TOKEN") or "").strip()

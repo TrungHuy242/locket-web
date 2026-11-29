@@ -48,12 +48,6 @@ function buildClockwiseRoundedRectPath(w, h, borderRadius, strokeWidth = 4) {
     'Z',
   ].join(' ');
 }
-
-function pickAudioMime() {
-  if (!window.MediaRecorder) return null;
-  return ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
-    .find((m) => MediaRecorder.isTypeSupported(m)) || null;
-}
 // the editor and its renderer (templates, stickers, export) are a separate chunk: loaded when a
 // photobooth is opened, prefetched as soon as the PHOTOBOOTH mode is picked
 const loadBoothEditor = () => import('./Photobooth.jsx');
@@ -117,10 +111,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   const [preset, setPreset] = useState(null);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState(false);
   const previewAudioRef = useRef(null);
-  const [voiceRec, setVoiceRec] = useState(null);      // null | { sec: number } while holding Voice Locket mic
-  const [voicePlaying, setVoicePlaying] = useState(false);
-  const voiceAudioRef = useRef(null);
-  const voiceRecRef = useRef({ recorder: null, mic: null, timer: 0, active: false });
   const [aiCapBusy, setAiCapBusy] = useState(false);
   const [aiCaptions, setAiCaptions] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
@@ -567,121 +557,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     a.play().catch(() => { setPreviewMusicPlaying(false); ui.error('Không phát được đoạn nhạc này'); });
   }, [preset, previewMusicPlaying]);
 
-  const stopVoicePlayback = useCallback(() => {
-    if (voiceAudioRef.current) {
-      voiceAudioRef.current.pause();
-      voiceAudioRef.current.currentTime = 0;
-    }
-    setVoicePlaying(false);
-  }, []);
-
-  const stopVoiceHold = useCallback(() => {
-    const vr = voiceRecRef.current;
-    vr.active = false;
-    clearInterval(vr.timer);
-    vr.timer = 0;
-    if (vr.recorder && vr.recorder.state !== 'inactive') {
-      try { vr.recorder.stop(); } catch { /* ignore */ }
-    }
-    setVoiceRec(null);
-  }, []);
-
-  const startVoiceHold = useCallback(async (e) => {
-    if (!previewRef.current || previewRef.current.video) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.currentTarget?.setPointerCapture?.(e.pointerId);
-    stopVoicePlayback();
-    const vr = voiceRecRef.current;
-    if (vr.active) return;
-    vr.active = true;
-    const mic = await cameraManager.acquireMicStream();
-    if (!mic || !vr.active) {
-      if (mic) cameraManager.releaseMicStream(mic);
-      vr.active = false;
-      if (!mic) ui.warning('Trình duyệt chưa cấp quyền micro để ghi âm');
-      return;
-    }
-    const mime = pickAudioMime();
-    const chunks = [];
-    let recorder;
-    try {
-      recorder = new MediaRecorder(mic, mime ? { mimeType: mime, audioBitsPerSecond: AUDIO_BITRATE } : { audioBitsPerSecond: AUDIO_BITRATE });
-    } catch {
-      try {
-        recorder = new MediaRecorder(mic);
-      } catch {
-        cameraManager.releaseMicStream(mic);
-        vr.active = false;
-        ui.error('Trình duyệt này không hỗ trợ ghi âm');
-        return;
-      }
-    }
-    vr.recorder = recorder;
-    vr.mic = mic;
-    const startedAt = performance.now();
-    recorder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
-    recorder.onstop = () => {
-      clearInterval(vr.timer);
-      vr.timer = 0;
-      vr.recorder = null;
-      vr.active = false;
-      cameraManager.releaseMicStream(mic);
-      vr.mic = null;
-      setVoiceRec(null);
-      const ms = performance.now() - startedAt;
-      const blob = new Blob(chunks, { type: (mime || recorder.mimeType || 'audio/webm').split(';')[0] });
-      if (ms < 400 || !blob.size) {
-        ui.info('Nhấn giữ lâu hơn để thu Voice Locket (tối đa 10s)', 1800);
-        return;
-      }
-      const nextUrl = URL.createObjectURL(blob);
-      const sec = Math.min(10, Math.round(ms / 100) / 10);
-      setPreview((prev) => {
-        if (!prev) { URL.revokeObjectURL(nextUrl); return prev; }
-        if (prev.voiceUrl) URL.revokeObjectURL(prev.voiceUrl);
-        return { ...prev, voiceBlob: blob, voiceUrl: nextUrl, voiceSec: sec };
-      });
-      vibrate([10, 24, 10]);
-    };
-    recorder.start(150);
-    setVoiceRec({ sec: 0 });
-    vibrate(12);
-    vr.timer = setInterval(() => {
-      const elapsed = performance.now() - startedAt;
-      setVoiceRec({ sec: Math.min(10, Math.round(elapsed / 100) / 10) });
-      if (elapsed >= 10_000) stopVoiceHold();
-    }, 100);
-  }, [stopVoiceHold, stopVoicePlayback]);
-
-  const toggleVoicePlayback = useCallback(() => {
-    const url = previewRef.current?.voiceUrl;
-    if (!url) return;
-    if (!voiceAudioRef.current) {
-      voiceAudioRef.current = new Audio();
-      voiceAudioRef.current.addEventListener('ended', () => setVoicePlaying(false));
-      voiceAudioRef.current.addEventListener('error', () => setVoicePlaying(false));
-    }
-    const a = voiceAudioRef.current;
-    if (voicePlaying && !a.paused) {
-      a.pause();
-      setVoicePlaying(false);
-      return;
-    }
-    if (a.src !== url) a.src = url;
-    setVoicePlaying(true);
-    a.play().catch(() => { setVoicePlaying(false); ui.error('Không phát được đoạn ghi âm'); });
-  }, [voicePlaying]);
-
-  const clearVoiceNote = useCallback(() => {
-    stopVoicePlayback();
-    setPreview((prev) => {
-      if (!prev) return prev;
-      if (prev.voiceUrl) URL.revokeObjectURL(prev.voiceUrl);
-      return { ...prev, voiceBlob: null, voiceUrl: null, voiceSec: 0 };
-    });
-  }, [stopVoicePlayback]);
-
   const requestAiCaptions = useCallback(async () => {
     const cur = previewRef.current;
     if (!cur || aiCapBusy) return;
@@ -709,15 +584,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
 
   useEffect(() => () => {
     stopPreviewMusic();
-    stopVoicePlayback();
-    stopVoiceHold();
-  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
+  }, [stopPreviewMusic]);
 
   /* ------------------------------------------------ preview */
   const enterPreview = useCallback((media) => {
     stopPreviewMusic();
-    stopVoicePlayback();
-    stopVoiceHold();
     const next = { ...media, imageUrl: media.image ? URL.createObjectURL(media.image) : null, videoUrl: media.video ? URL.createObjectURL(media.video) : null };
     setPreview(next);
     setTrimStart(0);
@@ -731,12 +602,10 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     setFocusBox(null);
     setThemeFrameOn(!!media.framed);
     cameraManager.pause('camera');
-  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
+  }, [stopPreviewMusic]);
 
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
-    stopVoicePlayback();
-    stopVoiceHold();
     setDoodleOpen(false);
     setPreviewStickers([]);
     setAiCaptions([]);
@@ -744,12 +613,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
       if (p) {
         if (p.imageUrl) URL.revokeObjectURL(p.imageUrl);
         if (p.videoUrl) URL.revokeObjectURL(p.videoUrl);
-        if (p.voiceUrl) URL.revokeObjectURL(p.voiceUrl);
       }
       return null;
     });
     if (clipRef.current) { URL.revokeObjectURL(clipRef.current.url); clipRef.current = null; }
-  }, [stopPreviewMusic, stopVoicePlayback, stopVoiceHold]);
+  }, [stopPreviewMusic]);
 
   useEffect(() => { onPreviewChange(!!preview); }, [preview, onPreviewChange]);
   const prevPreviewIdRef = useRef(null);
@@ -1647,7 +1515,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
       enqueueOptimisticMoment({
         image,
         video: curPreview.video || null,
-        audio: curPreview.voiceBlob || null,
         videoStart: curPreview.library ? curTrimStart : 0,
         videoLength: curPreview.library ? CLIP_S : 0,
         caption,
@@ -2065,17 +1932,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
           <div className="vf-preview-tools" data-when="preview">
             <button
               type="button"
-              className={`vf-tool-pill voice-hold pressable ${voiceRec ? 'recording' : preview.voiceUrl ? 'on' : ''}`}
-              title="Nhấn giữ để thu âm tối đa 10 giây (Voice Locket)"
-              onPointerDown={startVoiceHold}
-              onPointerUp={stopVoiceHold}
-              onPointerCancel={stopVoiceHold}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              <Icon name="mic" /> {voiceRec ? `${voiceRec.sec.toFixed(1)}s / 10s` : preview.voiceUrl ? 'Thu lại' : 'Giữ ghi âm'}
-            </button>
-            <button
-              type="button"
               className="vf-tool-pill pressable"
               onClick={() => openAddPreviewStickerSheet((item) => setPreviewStickers((list) => [...list, item]))}
             >
@@ -2122,29 +1978,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
             >
               <Icon name="clockSchedule" /> Hẹn giờ
             </button>
-          </div>
-        ) : null}
-
-        {preview && !preview.video && !doodleOpen && (voiceRec || preview.voiceUrl) ? (
-          <div className={`vf-voice-pill ${voiceRec ? 'recording' : ''}`} data-when="preview" onClick={(e) => e.stopPropagation()}>
-            {voiceRec ? (
-              <>
-                <span className="vp-dot" aria-hidden="true" />
-                <span className="vp-bars anim" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-                <span className="vp-time">{voiceRec.sec.toFixed(1)}s / 10.0s</span>
-              </>
-            ) : (
-              <>
-                <button type="button" className="vp-play pressable" aria-label={voicePlaying ? 'Dừng nghe thử' : 'Nghe thử ghi âm'} onClick={toggleVoicePlayback}>
-                  <Icon name={voicePlaying ? 'mute' : 'play'} />
-                </button>
-                <span className={`vp-bars ${voicePlaying ? 'anim' : ''}`} aria-hidden="true"><i /><i /><i /><i /><i /></span>
-                <span className="vp-time">{(preview.voiceSec || 0).toFixed(1)}s · Voice</span>
-                <button type="button" className="vp-del" aria-label="Xóa ghi âm" onClick={clearVoiceNote}>
-                  <Icon name="closeSm" />
-                </button>
-              </>
-            )}
           </div>
         ) : null}
 

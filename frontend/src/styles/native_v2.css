@@ -4306,99 +4306,20 @@ html.sheet-scroll-lock .view-scroll {
 }
 
 /* ============================================================================
-   WAVE 2: VOICE LOCKET, AI CAPTION SUGGEST & BESTIE CARD 9:16
+   CLEAN FEED VIDEO PLAYER (NO OVERLAY CONTROLS, NO TIMER, NO PROGRESS BAR)
    ============================================================================ */
-.vf-tool-pill.voice-hold.recording {
-  background: rgba(255, 59, 48, 0.9);
-  border-color: rgba(255, 145, 138, 0.75);
-  color: #fff;
-  animation: voice-rec-pulse 0.9s ease-in-out infinite;
+.moment-media .vbar,
+.moment-media .vbadge,
+.moment-media .vpaused,
+.moment-media .mute {
+  display: none !important;
 }
-@keyframes voice-rec-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.48); }
-  50% { box-shadow: 0 0 0 8px rgba(255, 59, 48, 0); }
+.moment-media video::-webkit-media-controls,
+.moment-media video::-webkit-media-controls-enclosure,
+.moment-media video::-webkit-media-controls-panel {
+  display: none !important;
+  -webkit-appearance: none;
 }
-
-.vf-voice-pill {
-  position: absolute;
-  left: 50%;
-  bottom: 72px;
-  transform: translateX(-50%);
-  z-index: 12;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px 6px 8px;
-  border-radius: 999px;
-  background: rgba(18, 18, 22, 0.86);
-  border: 1px solid rgba(245, 184, 65, 0.52);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 800;
-}
-.vf-voice-pill.recording {
-  border-color: rgba(255, 59, 48, 0.75);
-}
-.vp-play {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: #F5B841;
-  color: #161102;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.vp-play svg { width: 14px; height: 14px; }
-.vp-bars {
-  display: inline-flex;
-  align-items: center;
-  gap: 2.5px;
-  height: 18px;
-}
-.vp-bars i {
-  display: block;
-  width: 3px;
-  height: 7px;
-  border-radius: 99px;
-  background: #F5B841;
-}
-.vp-bars.anim i {
-  animation: vp-wave 0.7s ease-in-out infinite alternate;
-}
-.vp-bars i:nth-child(2) { height: 14px; animation-delay: 0.12s; }
-.vp-bars i:nth-child(3) { height: 18px; animation-delay: 0.24s; }
-.vp-bars i:nth-child(4) { height: 11px; animation-delay: 0.36s; }
-.vp-bars i:nth-child(5) { height: 16px; animation-delay: 0.48s; }
-@keyframes vp-wave {
-  from { transform: scaleY(0.35); opacity: 0.6; }
-  to { transform: scaleY(1.1); opacity: 1; }
-}
-.vp-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #ff3b30;
-  animation: wake-pulse 0.8s ease-in-out infinite;
-}
-.vp-time {
-  font-variant-numeric: tabular-nums;
-  color: #ffd562;
-  font-size: 12.5px;
-}
-.vp-del {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.88);
-  display: grid;
-  place-items: center;
-}
-.vp-del svg { width: 13px; height: 13px; }
 
 /* AI Caption Suggest Button & Chip Bar */
 .caption-wrap {

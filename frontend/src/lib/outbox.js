@@ -223,7 +223,6 @@ export async function sendOutboxItem(id) {
     const moment = await api.postMoment({
       image: p.image,
       video: p.video,
-      audio: p.audio,
       videoStart: p.videoStart || 0,
       videoLength: p.videoLength || 0,
       caption: p.caption || '',
@@ -281,7 +280,6 @@ export async function enqueueOptimisticMoment(payload, user) {
     payload: {
       image: payload.image || null,
       video: payload.video || null,
-      audio: payload.audio || null,
       videoStart: payload.videoStart || 0,
       videoLength: payload.videoLength || 0,
       videoMirror: !!payload.videoMirror,

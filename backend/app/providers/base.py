@@ -45,8 +45,7 @@ class Provider:
     def post_moment(self, image: Optional[bytes], video: Optional[Union[bytes, Path]], caption: str,
                     preset: Optional[str], recipients: list, private: bool = False,
                     mirror_video: bool = False, video_start: float = 0.0,
-                    video_length: float = 0.0, overlay_meta: Optional[dict] = None,
-                    audio: Optional[Union[bytes, Path]] = None) -> dict: raise NotImplementedError
+                    video_length: float = 0.0, overlay_meta: Optional[dict] = None) -> dict: raise NotImplementedError
     def delete_moment(self, moment_id: str) -> None: raise NotImplementedError
     def memories(self, before=None, limit=60, kind="all", author=None, q="", year=None, month=None,
                  tz_minutes=0) -> dict: raise NotImplementedError

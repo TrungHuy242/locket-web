@@ -656,7 +656,7 @@ class AdminStore:
     def get_gemini_model(self) -> str:
         with self._lock:
             m = str(self._secrets.get("geminiModel") or "").strip()
-        return m or "gemini-2.5-flash-image"
+        return m or config.get_gemini_default_model()
 
     def get_ai_config(self) -> dict:
         key, source = self.get_gemini_key()

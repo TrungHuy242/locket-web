@@ -1115,7 +1115,6 @@ def post_moment(
     request: Request,
     image: Optional[UploadFile] = File(None),
     video: Optional[UploadFile] = File(None),
-    audio: Optional[UploadFile] = File(None),
     caption: str = Form(""),
     preset: str = Form(""),
     overlay_meta: str = Form(""),
@@ -1152,24 +1151,21 @@ def post_moment(
     # a library clip the browser cannot decode comes without a still: the SDK extracts one from the video
     image_bytes = _clean_image(_read_upload(image, config.MAX_IMAGE_BYTES), 1020, "WEBP") if image is not None else None
     video_path = _save_upload_temp(video, config.MAX_VIDEO_BYTES, prefix="locket-vid-up-") if video is not None else None
-    audio_path = _save_upload_temp(audio, 10 * 1024 * 1024, prefix="locket-aud-up-") if audio is not None else None
     try:
         result = p.post_moment(image_bytes, video_path, caption.strip()[:300], preset or None,
                                [] if private else targets[:200], private=private, mirror_video=video_mirror,
-                               video_start=video_start, video_length=video_length, overlay_meta=parsed_meta,
-                               audio=audio_path)
+                               video_start=video_start, video_length=video_length, overlay_meta=parsed_meta)
         uid, _ = provider_identity(p)
-        admin_store.record_event(uid, "video" if (video_path is not None or audio_path is not None) else "photo")
+        admin_store.record_event(uid, "video" if video_path is not None else "photo")
         if from_booth:
             admin_store.record_event(uid, "photobooth")
         return _with_public_badges(result)
     finally:
-        for tmp_path in (video_path, audio_path):
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        if video_path is not None:
+            try:
+                video_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 @app.delete("/api/moments/{moment_id}")
@@ -1751,11 +1747,13 @@ async def suggest_caption(
     image: UploadFile = File(...),
     p: Provider = Depends(current),
 ):
-    """Analyze a captured photo with Gemini and return 4 natural Vietnamese captions."""
+    """Analyze a captured photo with Gemini (`gemini-flash-latest` + auto-discovery on 404)
+    and return 4 natural Vietnamese captions."""
     api_key, _ = admin_store.get_gemini_key()
+    model = admin_store.get_gemini_model()
     raw_bytes = await run_in_threadpool(_read_upload, image, config.MAX_IMAGE_BYTES)
     try:
-        suggestions = await tools.suggest_captions(raw_bytes, api_key=api_key)
+        suggestions = await tools.suggest_captions(raw_bytes, api_key=api_key, model=model)
     except LookupError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:

@@ -1,4 +1,4 @@
-// One moment in the vertical pager: progressive direct-CDN photo (<200ms) or ORIGINAL video.
+// One moment in the vertical pager: progressive direct-CDN photo (<200ms) or clean auto-looping video.
 import { memo, useEffect, useRef, useState } from 'react';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { CaptionPill } from '../components/CaptionPill.jsx';
@@ -8,15 +8,20 @@ import {
   ago,
   directImageUrl,
   directVideoUrl,
-  fmtDuration,
   fullDate,
   isImageDecoded,
   markImageDecoded,
   thumb,
 } from '../lib/format.js';
 
-// Locket stores clips as HEVC (hvc1). Safari and many Chrome/Edge builds decode it directly from CDN;
-// if direct CDN or HEVC fails, fall back cleanly to proxied stream and then cached server H.264.
+// Remember once the user taps/interacts with the page so subsequent Feed videos play with sound automatically.
+let audioUnlockedByGesture = false;
+
+// Clean Feed video player:
+// - Auto-plays and loops continuously while active, stops immediately on unmount/swipe away.
+// - Zero overlay buttons, zero timers/seconds badges, zero progress bars, zero browser controls.
+// - iOS Safari autoplay policy: tries unmuted playback; if blocked, silently starts muted and
+//   automatically unmutes on the user's very first screen tap without showing any Play overlay.
 export function MomentVideo({ src, proxySrc, poster, onState }) {
   const ref = useRef(null);
   const direct = src || proxySrc;
@@ -24,9 +29,6 @@ export function MomentVideo({ src, proxySrc, poster, onState }) {
   const [stage, setStage] = useState(direct && direct !== proxy ? 0 : 1); // 0=direct, 1=proxy, 2=h264
   const [failed, setFailed] = useState(false);
   const [shown, setShown] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(true);
-  const [time, setTime] = useState({ t: 0, d: 0 });
 
   const source = stage === 0 ? direct : stage === 1 ? proxy : `${proxy}${proxy.includes('?') ? '&' : '?'}v=h264`;
 
@@ -42,32 +44,75 @@ export function MomentVideo({ src, proxySrc, poster, onState }) {
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
-    v.play().catch(() => {});
-    const watchdog = setTimeout(() => { if (v.isConnected && v.readyState < 2) fail(); }, stage === 2 ? 25000 : 5000);
-    return () => clearTimeout(watchdog);
+    let alive = true;
+
+    const tryPlay = async () => {
+      if (!alive || !v.isConnected) return;
+      // Attempt sound-on playback first if unlocked (or optimistically); fall back to muted autoplay cleanly
+      v.muted = !audioUnlockedByGesture;
+      try {
+        await v.play();
+        if (!v.muted) audioUnlockedByGesture = true;
+      } catch {
+        if (!alive || !v.isConnected) return;
+        v.muted = true;
+        v.play().catch(() => {});
+      }
+    };
+
+    tryPlay();
+
+    // First user tap anywhere on screen unmutes the currently looping video seamlessly (iOS Safari policy)
+    const unlockAudio = () => {
+      audioUnlockedByGesture = true;
+      if (!alive || !v.isConnected) return;
+      if (v.muted) {
+        v.muted = false;
+        v.play().catch(() => {
+          v.muted = true;
+          v.play().catch(() => {});
+        });
+      }
+    };
+
+    window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('touchstart', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
+
+    const watchdog = setTimeout(() => { if (alive && v.isConnected && v.readyState < 2) fail(); }, stage === 2 ? 25000 : 5000);
+    return () => {
+      alive = false;
+      clearTimeout(watchdog);
+      window.removeEventListener('pointerdown', unlockAudio, { capture: true });
+      window.removeEventListener('touchstart', unlockAudio, { capture: true });
+      window.removeEventListener('keydown', unlockAudio, { capture: true });
+      try {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      } catch { /* ignore */ }
+    };
   }, [source, stage]);
 
-  useEffect(() => { onState?.({ muted, paused, failed }); }, [muted, paused, failed, onState]);
+  useEffect(() => { onState?.({ failed, shown }); }, [failed, shown, onState]);
 
   if (failed) return <span className="verr">Không phát được video này</span>;
-  const remaining = time.d ? fmtDuration(Math.max(0, time.d - time.t)) : '';
   return (
-    <>
-      <video ref={ref} src={source} poster={poster} loop muted={muted} playsInline autoPlay preload="auto"
-        style={{ opacity: shown ? 1 : 0 }}
-        onError={fail}
-        onLoadedMetadata={(e) => { if (!e.currentTarget.videoWidth) fail(); else setTime({ t: 0, d: e.currentTarget.duration }); }}
-        onPlaying={() => { setShown(true); setPaused(false); }}
-        onPause={() => setPaused(true)}
-        onTimeUpdate={(e) => setTime({ t: e.currentTarget.currentTime, d: e.currentTarget.duration || 0 })}
-        onClick={(e) => { e.stopPropagation(); const v = e.currentTarget; if (v.paused) v.play().catch(() => {}); else v.pause(); }} />
-      <span className="vbar"><i style={{ width: time.d ? `${Math.min(100, (time.t / time.d) * 100)}%` : 0 }} /></span>
-      <span className="vbadge"><Icon name="play" /><b>{remaining || 'Video'}</b></span>
-      {paused && shown ? <span className="vpaused" aria-hidden="true"><Icon name="play" /></span> : null}
-      <button type="button" className="mute" aria-label={muted ? 'Bật tiếng' : 'Tắt tiếng'} onClick={(e) => { e.stopPropagation(); setMuted((m) => !m); }}>
-        <Icon name={muted ? 'mute' : 'sound'} />
-      </button>
-    </>
+    <video
+      ref={ref}
+      src={source}
+      poster={poster}
+      autoPlay
+      loop
+      playsInline
+      preload="auto"
+      controls={false}
+      disablePictureInPicture
+      style={{ opacity: shown ? 1 : 0 }}
+      onError={fail}
+      onLoadedMetadata={(e) => { if (!e.currentTarget.videoWidth) fail(); }}
+      onPlaying={() => setShown(true)}
+    />
   );
 }
 
@@ -101,8 +146,8 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
   };
 
   const onMediaClick = (e) => {
-    if (m.mine || m.video || !onQuickReact) return;
-    if (e.target.closest('button, a, video')) return;
+    if (m.mine || !onQuickReact) return;
+    if (e.target.closest('button, a')) return;
     const now = performance.now();
     if (now - tapRef.current < 320) {
       tapRef.current = 0;
@@ -136,7 +181,6 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
           onError={onHdError}
         />
         {m.video && active ? <MomentVideo src={directVid} proxySrc={m.video} poster={hdLoaded ? hdSrc : lqipSrc} /> : null}
-        {m.video && !active ? <span className="vbadge"><Icon name="play" /><b>Video</b></span> : null}
         <CaptionPill overlay={m.overlay} playing={playingMusic} onPlay={(url, ov) => onMusic(m.id, url, ov)} />
         {!m.mine ? <MyReactions list={m.myReactions} /> : null}
         {heartPop ? <span key={heartPop} className="dbl-heart" aria-hidden="true">💛</span> : null}

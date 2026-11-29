@@ -272,7 +272,7 @@ export const api = {
   pushSubscribe: (subscription) => request('POST', '/api/push/subscribe', subscription),
   pushUnsubscribe: (endpoint = '') => request('POST', '/api/push/unsubscribe', { endpoint }),
   pushTest: () => request('POST', '/api/push/test'),
-  postMoment: ({ image, video, audio, caption, preset, overlayMeta, recipients, isPrivate = false, fromBooth = false, videoMirror = false, videoStart = 0, videoLength = 0, onProgress }) => {
+  postMoment: ({ image, video, caption, preset, overlayMeta, recipients, isPrivate = false, fromBooth = false, videoMirror = false, videoStart = 0, videoLength = 0, onProgress }) => {
     const form = new FormData();
     if (image) form.append('image', image, 'moment.jpg');
     if (video) {
@@ -281,10 +281,6 @@ export const api = {
       form.append('video_mirror', videoMirror ? 'true' : 'false');
       form.append('video_start', String(Math.max(0, videoStart || 0)));
       form.append('video_length', String(Math.max(0, videoLength || 0)));
-    }
-    if (audio) {
-      const aext = audio.type?.includes('mp4') ? 'm4a' : 'webm';
-      form.append('audio', audio, `voice.${aext}`);
     }
     form.append('caption', caption || '');
     form.append('preset', preset || '');

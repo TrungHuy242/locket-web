@@ -187,32 +187,69 @@ def test_friend_zip_export_by_author(isolated_data, monkeypatch):
         assert zf.read(names[0]) == b"\xff\xd8\xff\xe0jpeg-bytes"
 
 
-def test_ai_suggest_caption_endpoint_and_voice_locket_upload(isolated_data, monkeypatch):
+def test_ai_suggest_caption_endpoint_and_gemini_404_auto_discovery(isolated_data, monkeypatch):
+    import asyncio
+    import httpx
     from PIL import Image
+    from backend.app import tools
 
-    posted_calls: list[dict] = []
-
-    class _VoiceProv(_FakeProvider):
-        def post_moment(self, image, video, caption, preset, recipients, **kw):
-            posted_calls.append({"image": bool(image), "video": bool(video), "audio": kw.get("audio"), "caption": caption})
-            return {"id": "mom_voice_1", "mine": True, "user": self._user, "image": "/api/media?u=1", "video": "/api/media?u=2", "caption": caption, "createdAt": 1700000009000}
-
-    prov = _VoiceProv("uid_v", "v@example.com", "Voice", "voice")
+    tools._clear_gemini_model_cache()
+    prov = _FakeProvider("uid_v", "v@example.com", "Voice", "voice")
     sid = "v" * 32
     monkeypatch.setattr(main.store, "get", lambda s: prov if s == sid else None)
-    monkeypatch.setattr(main.admin_store, "get_gemini_key", lambda: ("fake-gemini-key", "test"))
+    monkeypatch.setattr(main.admin_store, "get_gemini_key", lambda: ("fake-gemini-key-404", "test"))
+    monkeypatch.setattr(main.admin_store, "get_gemini_model", lambda: "gemini-1.5-flash")
 
-    async def fake_suggest(raw_bytes, api_key):
-        assert api_key == "fake-gemini-key"
-        assert len(raw_bytes) > 10
-        return [
-            {"tone": "funny", "label": "Hài hước", "text": "Ủa ai cho đẹp dữ vậy 😂"},
-            {"tone": "chill", "label": "Chill", "text": "Một chiều bình yên hết nấc ☁️"},
-            {"tone": "cute", "label": "Dễ thương", "text": "Gửi chút vitamin đáng yêu nè 💛"},
-            {"tone": "genz", "label": "Gen Z", "text": "Slay không lối thoát luôn á ✨"},
-        ]
+    calls: list[tuple[str, str]] = []
 
-    monkeypatch.setattr(main.tools, "suggest_captions", fake_suggest)
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None, **kw):
+            calls.append(("GET", url))
+            assert params and params.get("key") == "fake-gemini-key-404"
+            return _FakeResp(200, {
+                "models": [
+                    {"name": "models/embedding-001", "supportedGenerationMethods": ["embedContent"]},
+                    {"name": "models/gemini-2.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                ],
+            })
+
+        async def post(self, url, **kw):
+            calls.append(("POST", url))
+            if "gemini-1.5-flash" in url or "gemini-flash-latest" in url:
+                return _FakeResp(404, {"error": {"message": "Not Found"}})
+            assert "gemini-3.5-flash-lite" in url
+            return _FakeResp(200, {
+                "candidates": [{
+                    "content": {
+                        "parts": [{
+                            "text": '[{"tone":"funny","label":"Hài hước","text":"Ủa ai cho đẹp dữ vậy 😂"},'
+                                    '{"tone":"chill","label":"Chill","text":"Một chiều bình yên hết nấc ☁️"},'
+                                    '{"tone":"cute","label":"Dễ thương","text":"Gửi chút vitamin đáng yêu nè 💛"},'
+                                    '{"tone":"genz","label":"Gen Z","text":"Slay không lối thoát luôn á ✨"}]',
+                        }],
+                    },
+                }],
+            })
+
+    monkeypatch.setattr(tools.httpx, "AsyncClient", _FakeAsyncClient)
 
     img_buf = io.BytesIO()
     Image.new("RGB", (200, 200), (255, 200, 50)).save(img_buf, "JPEG")
@@ -220,25 +257,19 @@ def test_ai_suggest_caption_endpoint_and_voice_locket_upload(isolated_data, monk
 
     c = TestClient(main.app, cookies={config.COOKIE_NAME: sid})
 
-    # 1. AI Caption Suggestion returns 4 natural Vietnamese tones
-    r_ai = c.post("/api/tools/suggest-caption", files={"image": ("shot.jpg", img_bytes, "image/jpeg")}, headers=WEB_H)
-    assert r_ai.status_code == 200
-    sugs = r_ai.json()["suggestions"]
+    # First call hits 404 on retired model -> auto-discovers models?key=... -> picks gemini-3.5-flash-lite -> caches it!
+    r1 = c.post("/api/tools/suggest-caption", files={"image": ("shot.jpg", img_bytes, "image/jpeg")}, headers=WEB_H)
+    assert r1.status_code == 200
+    sugs = r1.json()["suggestions"]
     assert len(sugs) == 4
     assert [s["tone"] for s in sugs] == ["funny", "chill", "cute", "genz"]
+    assert any(m == "GET" and "v1beta/models" in u for m, u in calls)
 
-    # 2. Voice Locket upload passes audio temp path into provider.post_moment
-    r_voice = c.post(
-        "/api/moments",
-        files={
-            "image": ("moment.jpg", img_bytes, "image/jpeg"),
-            "audio": ("voice.webm", b"\x1a\x45\xdf\xa3" + b"\x00" * 128, "audio/webm"),
-        },
-        data={"caption": "Nghe mình nói nè"},
-        headers=WEB_H,
-    )
-    assert r_voice.status_code == 200
-    assert len(posted_calls) == 1
-    assert posted_calls[0]["image"] is True
-    assert posted_calls[0]["audio"] is not None
-    assert posted_calls[0]["caption"] == "Nghe mình nói nè"
+    # Second call uses cached gemini-3.5-flash-lite directly (zero 404, zero discovery GET!)
+    calls.clear()
+    r2 = c.post("/api/tools/suggest-caption", files={"image": ("shot.jpg", img_bytes, "image/jpeg")}, headers=WEB_H)
+    assert r2.status_code == 200
+    assert len(calls) == 1
+    assert calls[0][0] == "POST" and "gemini-3.5-flash-lite" in calls[0][1]
+    assert config.GEMINI_DEFAULT_MODEL == "gemini-flash-latest"
+    assert asyncio is not None and httpx is not None

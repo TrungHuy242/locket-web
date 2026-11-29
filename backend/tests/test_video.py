@@ -91,37 +91,3 @@ def test_normalize_uses_fast_720_ultrafast_crf24_flags(monkeypatch, tmp_path):
     assert video.MAX_SECONDS == 15
     assert video.MAX_DURATION == 15
     assert video.TARGET_BYTES < video.LOCKET_MAX_BYTES
-
-
-def test_compose_voice_locket_uses_showwaves_720_under_5mb(monkeypatch, tmp_path):
-    import io
-    from PIL import Image
-
-    monkeypatch.setattr(video, "ffmpeg_path", lambda: "ffmpeg")
-    monkeypatch.setattr(video, "probe", lambda path: {"audio": True, "duration": 14.5})
-    captured: list[list[str]] = []
-
-    def fake_run(cmd, timeout=120):
-        captured.append(list(cmd))
-        with open(cmd[-1], "wb") as fh:
-            fh.write(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 2048)
-        return True
-
-    monkeypatch.setattr(video, "_run", fake_run)
-
-    buf = io.BytesIO()
-    Image.new("RGB", (600, 800), (240, 180, 60)).save(buf, "JPEG")
-    aud = tmp_path / "voice.webm"
-    aud.write_bytes(b"\x1a\x45\xdf\xa3" + b"\x00" * 256)
-
-    out = video.compose_voice_locket(buf.getvalue(), aud, max_seconds=10.0)
-    assert out.startswith(b"\x00\x00\x00\x18ftypmp42")
-    assert len(captured) == 1
-    cmd = captured[0]
-    assert "-t" in cmd and cmd[cmd.index("-t") + 1] == "10.000"
-    assert "-filter_complex" in cmd
-    fc = cmd[cmd.index("-filter_complex") + 1]
-    assert "showwaves=" in fc and "scale=720:720" in fc
-    assert "-preset" in cmd and cmd[cmd.index("-preset") + 1] == "ultrafast"
-    assert "-movflags" in cmd and cmd[cmd.index("-movflags") + 1] == "+faststart"
-    assert video.VOICE_TARGET_BYTES < 5 * 1024 * 1024

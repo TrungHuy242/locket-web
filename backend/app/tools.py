@@ -990,14 +990,123 @@ LOOK_AI_PROMPTS: dict[str, str] = {
 }
 
 
+# --------------------------------------------------------------------------- Gemini Model Resolution & Auto-Discovery
+# RAM cache keyed by (api_key_sha256[:16], kind) where kind is "text" (caption) or "image" (AI looks).
+_GEMINI_MODEL_CACHE: dict[tuple[str, str], str] = {}
+_GEMINI_DISCOVERED_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+def _gemini_key_sig(api_key: str) -> str:
+    import hashlib
+    return hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _clear_gemini_model_cache() -> None:
+    _GEMINI_MODEL_CACHE.clear()
+    _GEMINI_DISCOVERED_CACHE.clear()
+
+
+def _parse_gemini_version(name: str) -> tuple[float, int]:
+    """Extract numeric version (e.g. 3.5, 2.5, 2.0) and stability bonus for Flash ranking."""
+    m = re.search(r"gemini-(\d+(?:\.\d+)?)", name)
+    ver = float(m.group(1)) if m else 0.0
+    if "latest" in name:
+        return (ver + 50.0, 2)
+    is_lite = 1 if "lite" in name else 0
+    is_exp = -1 if ("exp" in name or "preview" in name) else 1
+    return (ver, is_exp * 2 + is_lite)
+
+
+def _rank_discovered_models(raw_models: list[dict], *, need_image: bool = False) -> list[str]:
+    """Pick the freshest generateContent-capable Flash models returned by v1beta/models."""
+    scored: list[tuple[tuple[int, float, int], str]] = []
+    for item in raw_models or []:
+        if not isinstance(item, dict):
+            continue
+        methods = item.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        full_name = str(item.get("name") or "").strip()
+        short = full_name.split("/")[-1] if full_name else ""
+        if not short:
+            continue
+        low = short.lower()
+        if not low.startswith("gemini"):
+            continue
+        if any(bad in low for bad in ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "computer-use")):
+            continue
+        is_flash = "flash" in low
+        is_img = "image" in low
+        ver, stab = _parse_gemini_version(low)
+        if need_image:
+            tier = 3 if (is_img and is_flash) else (2 if is_img else (1 if is_flash else 0))
+        else:
+            tier = 0 if is_img else (2 if is_flash else 1)
+        scored.append(((tier, ver, stab), short))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    out: list[str] = []
+    seen: set[str] = set()
+    for _, name in scored:
+        if name not in seen:
+            seen.add(name)
+            out.append(name)
+    return out
+
+
+async def _discover_gemini_models(client: httpx.AsyncClient, api_key: str, *, need_image: bool = False) -> list[str]:
+    """Query GET /v1beta/models?key=<api_key> and cache the newest Flash models supporting generateContent."""
+    kind = "image" if need_image else "text"
+    ck = (_gemini_key_sig(api_key), kind)
+    cached = _GEMINI_DISCOVERED_CACHE.get(ck)
+    if cached:
+        return list(cached)
+    try:
+        res = await client.get(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            params={"key": api_key},
+            timeout=10.0,
+        )
+        if res.status_code != 200:
+            log.warning("Gemini model discovery HTTP %s", res.status_code)
+            return []
+        models = _rank_discovered_models(res.json().get("models") or [], need_image=need_image)
+        if models:
+            _GEMINI_DISCOVERED_CACHE[ck] = models
+            log.info("Auto-discovered Gemini %s fallback models: %s", kind, models[:5])
+        return models
+    except Exception as exc:
+        log.warning("Gemini model discovery failed: %s", exc)
+        return []
+
+
+def _initial_gemini_candidates(api_key: str, configured_model: str | None, *, need_image: bool = False) -> list[str]:
+    from . import config as _cfg
+    kind = "image" if need_image else "text"
+    ck = (_gemini_key_sig(api_key), kind)
+    raw = [
+        _GEMINI_MODEL_CACHE.get(ck),
+        (configured_model or "").strip(),
+        _cfg.get_gemini_default_model(),
+        _cfg.GEMINI_DEFAULT_MODEL,
+    ]
+    out: list[str] = []
+    for m in raw:
+        clean = (m or "").strip()
+        if clean and clean not in out:
+            out.append(clean)
+    return out
+
+
 async def generate_ai_look(
     image_bytes: bytes,
     prompt: str,
     api_key: str,
-    model: str = "gemini-2.5-flash-image",
+    model: str = "",
     look_id: str = "",
 ) -> bytes:
-    """Transform a captured selfie using Google Gemini Image ('Nano Banana') while preserving facial identity."""
+    """Transform a captured selfie using Google Gemini Image while preserving facial identity.
+    Defaults to `gemini-flash-latest` (or GEMINI_MODEL) with automatic 404 model discovery + RAM cache."""
     import base64
     import io
     from PIL import Image, ImageOps
@@ -1038,20 +1147,33 @@ async def generate_ai_look(
         },
     }
 
-    candidates_models = [model]
-    if "gemini-2.0-flash-exp-image-generation" not in candidates_models:
-        candidates_models.append("gemini-2.0-flash-exp-image-generation")
-
+    ck = (_gemini_key_sig(api_key), "image")
+    queue = _initial_gemini_candidates(api_key, model, need_image=True)
+    tried: set[str] = set()
+    discovered = False
     last_err = "Không nhận được ảnh từ mô hình AI."
+
     async with httpx.AsyncClient(timeout=httpx.Timeout(38.0, connect=8.0)) as client:
-        for mdl in candidates_models:
+        while queue:
+            mdl = queue.pop(0)
+            if mdl in tried:
+                continue
+            tried.add(mdl)
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
             res = await client.post(
                 url,
                 headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                 json=payload,
             )
-            if res.status_code == 404 and mdl != candidates_models[-1]:
+            if res.status_code == 404:
+                if _GEMINI_MODEL_CACHE.get(ck) == mdl:
+                    _GEMINI_MODEL_CACHE.pop(ck, None)
+                last_err = f"Gemini model {mdl} không tồn tại (404)"
+                if not discovered:
+                    discovered = True
+                    for found in await _discover_gemini_models(client, api_key, need_image=True):
+                        if found not in tried and found not in queue:
+                            queue.append(found)
                 continue
             if res.status_code in (401, 403):
                 raise PermissionError("Khóa API Gemini không hợp lệ hoặc chưa cấp quyền tạo ảnh.")
@@ -1059,6 +1181,11 @@ async def generate_ai_look(
                 raise RuntimeError("Hạn mức API Gemini đang tạm đầy, vui lòng thử lại sau vài giây.")
             if res.status_code != 200:
                 last_err = f"Gemini HTTP {res.status_code}"
+                if not discovered and res.status_code == 400:
+                    discovered = True
+                    for found in await _discover_gemini_models(client, api_key, need_image=True):
+                        if found not in tried and found not in queue:
+                            queue.append(found)
                 continue
 
             body = res.json()
@@ -1067,9 +1194,9 @@ async def generate_ai_look(
                 for part in parts:
                     inline = part.get("inlineData") or part.get("inline_data")
                     if isinstance(inline, dict) and inline.get("data"):
+                        _GEMINI_MODEL_CACHE[ck] = mdl
                         raw_out = base64.b64decode(inline["data"])
                         out_img = Image.open(io.BytesIO(raw_out)).convert("RGB")
-                        # Fit back to crisp 1020x1020 Locket square
                         w, h = out_img.size
                         side = min(w, h)
                         cropped = out_img.crop(((w - side) // 2, (h - side) // 2, (w + side) // 2, (h + side) // 2))
@@ -1078,6 +1205,12 @@ async def generate_ai_look(
                         out_buf = io.BytesIO()
                         cropped.save(out_buf, "JPEG", quality=92)
                         return out_buf.getvalue()
+
+            if not discovered:
+                discovered = True
+                for found in await _discover_gemini_models(client, api_key, need_image=True):
+                    if found not in tried and found not in queue:
+                        queue.append(found)
     raise RuntimeError(last_err)
 
 
@@ -1090,9 +1223,9 @@ _CAPTION_TONE_META = [
 ]
 
 
-async def suggest_captions(image_bytes: bytes, api_key: str) -> list[dict]:
-    """Analyze a freshly captured photo via Gemini and return 4 natural Vietnamese captions
-    (hài hước, chill, dễ thương, gen Z)."""
+async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") -> list[dict]:
+    """Analyze a freshly captured photo via Gemini (`gemini-flash-latest` + auto-discovery on 404)
+    and return 4 natural Vietnamese captions (hài hước, chill, dễ thương, gen Z)."""
     import base64
     import io
     import json
@@ -1136,17 +1269,33 @@ async def suggest_captions(image_bytes: bytes, api_key: str) -> list[dict]:
         },
     }
 
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    ck = (_gemini_key_sig(api_key), "text")
+    queue = _initial_gemini_candidates(api_key, model, need_image=False)
+    tried: set[str] = set()
+    discovered = False
     last_err = "Không nhận được gợi ý từ Gemini AI."
+
     async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=6.0)) as client:
-        for mdl in models:
+        while queue:
+            mdl = queue.pop(0)
+            if mdl in tried:
+                continue
+            tried.add(mdl)
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
             res = await client.post(
                 url,
                 headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
                 json=payload,
             )
-            if res.status_code == 404 and mdl != models[-1]:
+            if res.status_code == 404:
+                if _GEMINI_MODEL_CACHE.get(ck) == mdl:
+                    _GEMINI_MODEL_CACHE.pop(ck, None)
+                last_err = f"Gemini model {mdl} không tồn tại (404)"
+                if not discovered:
+                    discovered = True
+                    for found in await _discover_gemini_models(client, api_key, need_image=False):
+                        if found not in tried and found not in queue:
+                            queue.append(found)
                 continue
             if res.status_code in (401, 403):
                 raise PermissionError("Khóa API Gemini không hợp lệ hoặc bị từ chối quyền truy cập.")
@@ -1198,6 +1347,7 @@ async def suggest_captions(image_bytes: bytes, api_key: str) -> list[dict]:
                     if text:
                         out.append({"tone": tone, "label": label, "text": text})
                 if out:
+                    _GEMINI_MODEL_CACHE[ck] = mdl
                     return out[:4]
 
     raise RuntimeError(last_err)
