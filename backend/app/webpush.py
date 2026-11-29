@@ -121,7 +121,7 @@ def get_vapid_keys() -> Optional[dict]:
             return None
         generated = _generate_vapid_keys()
         _atomic_write_json(_vapid_path(), generated)
-    state_sync.mark_dirty()
+    state_sync.mark_dirty(urgent=True)
     return generated
 
 
@@ -180,7 +180,7 @@ def save_subscription(uid: str, sub: dict, *, user_agent: str = "") -> int:
         rows.insert(0, entry)
         rows = rows[:MAX_SUBS_PER_USER]
         _atomic_write_json(_subs_path(u), rows)
-    state_sync.mark_dirty()
+    state_sync.mark_dirty(urgent=True)
     return len(rows)
 
 
@@ -194,7 +194,7 @@ def remove_subscription(uid: str, endpoint: str) -> int:
         next_rows = [r for r in rows if r.get("endpoint") != ep] if ep else []
         if len(next_rows) != len(rows):
             _atomic_write_json(_subs_path(u), next_rows)
-            state_sync.mark_dirty()
+            state_sync.mark_dirty(urgent=True)
         return len(next_rows)
 
 

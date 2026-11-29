@@ -19,11 +19,9 @@ import { useSiteConfig } from '../lib/siteConfig.js';
 const POLL_MS = 30000;
 const FILTERS = [
   { key: 'all', label: 'Tất cả' },
+  { key: 'interactions', label: 'Tương tác', types: ['reaction', 'comment', 'message', 'message_reaction'] },
+  { key: 'friends', label: 'Kết bạn', types: ['friend_request', 'friend_added'] },
   { key: 'rollcall', label: 'Rollcall tuần' },
-  { key: 'reactions', label: 'Cảm xúc', types: ['reaction', 'message_reaction'] },
-  { key: 'comments', label: 'Bình luận', types: ['comment'] },
-  { key: 'messages', label: 'Tin nhắn', types: ['message'] },
-  { key: 'friends', label: 'Bạn bè', types: ['friend_request', 'friend_added'] },
 ];
 
 function sectionOf(ms) {
@@ -193,6 +191,7 @@ export function Notifications({ view }) {
   const [viewer, setViewer] = useState(null);
   const [opening, setOpening] = useState(null);
   const [rollcall, setRollcall] = useState({ loaded: false, posts: [] });
+  const autoClearedRef = useRef(false);
 
   const refresh = useCallback((force = false) => {
     loadNotifications({ refresh: force });
@@ -210,6 +209,15 @@ export function Notifications({ view }) {
     document.addEventListener('visibilitychange', onShow);
     return () => { clearInterval(poll); document.removeEventListener('visibilitychange', onShow); };
   }, [refresh]);
+
+  // Auto-clear the unread red dot as soon as the user opens Notifications and unread items are present
+  useEffect(() => {
+    if (autoClearedRef.current) return;
+    if (data && !data.loading && (data.unread || 0) > 0) {
+      autoClearedRef.current = true;
+      markNotificationsRead(null, true);
+    }
+  }, [data]);
 
   const list = useMemo(() => data?.notifications || [], [data]);
   const unreadOf = (f) => {

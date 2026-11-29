@@ -137,7 +137,7 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
         />
         {m.video && active ? <MomentVideo src={directVid} proxySrc={m.video} poster={hdLoaded ? hdSrc : lqipSrc} /> : null}
         {m.video && !active ? <span className="vbadge"><Icon name="play" /><b>Video</b></span> : null}
-        <CaptionPill overlay={m.overlay} playing={playingMusic} onPlay={(url) => onMusic(m.id, url)} />
+        <CaptionPill overlay={m.overlay} playing={playingMusic} onPlay={(url, ov) => onMusic(m.id, url, ov)} />
         {!m.mine ? <MyReactions list={m.myReactions} /> : null}
         {heartPop ? <span key={heartPop} className="dbl-heart" aria-hidden="true">💛</span> : null}
       </div>

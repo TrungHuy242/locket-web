@@ -114,6 +114,13 @@ function ModeArtArLook() {
   );
 }
 
+const TIMER_OPTIONS = [
+  { val: 0, label: 'Tắt' },
+  { val: 3, label: '3s' },
+  { val: 5, label: '5s' },
+  { val: 10, label: '10s' },
+];
+
 export function CreativeToolsSheet({
   open,
   onClose,
@@ -125,6 +132,7 @@ export function CreativeToolsSheet({
   activeLookThumb,
   filmId,
   filmDateStamp,
+  captureTimer = 0,
   previewThumb,
   onSelectStandard,
   onSelectDual,
@@ -133,6 +141,7 @@ export function CreativeToolsSheet({
   onClearLook,
   onSelectFilm,
   onToggleDateStamp,
+  onSelectTimer,
   onResetAll,
 }) {
   const [entered, setEntered] = useState(false);
@@ -172,7 +181,7 @@ export function CreativeToolsSheet({
   if (!layers) return null;
 
   const isStandard = mode === 'photo' && !dualCam && !activeLook;
-  const hasAnyActive = !isStandard || filmId !== 'none' || !!filmDateStamp;
+  const hasAnyActive = !isStandard || filmId !== 'none' || !!filmDateStamp || captureTimer > 0;
   const thumbSrc = previewThumb || SAMPLE_SCENE_URI;
 
   return createPortal(
@@ -271,6 +280,34 @@ export function CreativeToolsSheet({
                 ) : null}
               </button>
             ) : null}
+          </div>
+
+          {/* Hẹn giờ chụp ảnh: Tắt / 3s / 5s / 10s */}
+          <div className="ct-timer-row">
+            <div className="ct-timer-head">
+              <span className="ct-timer-ic"><Icon name="timer" /></span>
+              <div>
+                <b>Hẹn giờ chụp</b>
+                <small>Đếm ngược rảnh tay trước khi máy ảnh tự bấm chụp</small>
+              </div>
+            </div>
+            <div className="ct-timer-seg" role="radiogroup" aria-label="Hẹn giờ chụp">
+              {TIMER_OPTIONS.map((opt) => {
+                const on = captureTimer === opt.val;
+                return (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    className={`ct-timer-btn pressable ${on ? 'on' : ''}`}
+                    onClick={() => { vibrate(8); onSelectTimer?.(opt.val); }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Dấu ngày máy ảnh cổ có preview chữ LED cam */}
@@ -554,6 +591,314 @@ export function RecipientsBar({ user, friends, selected, onToggle, onApplyGroup 
           <Avatar user={f} /><span>{f.firstName || f.name}</span>
         </button>
       ))}
+    </div>
+  );
+}
+
+const PREVIEW_STICKER_CHIPS = [
+  '💛', '🔥', '✨', '🥰', '🎉', '🫶', '🍓', '🎀', '🌙', '☕️', '📸', '💫',
+];
+const TEXT_STYLES = [
+  { id: 'pill', label: 'Nền mờ', bg: 'rgba(18, 18, 22, 0.78)', color: '#ffffff' },
+  { id: 'gold', label: 'Vàng Gold', bg: 'linear-gradient(135deg, #FFE07D, #D9921E)', color: '#1A1200' },
+  { id: 'white', label: 'Trắng sáng', bg: 'rgba(255, 255, 255, 0.94)', color: '#141416' },
+  { id: 'pink', label: 'Hồng pastel', bg: 'rgba(255, 179, 204, 0.92)', color: '#4A1228' },
+  { id: 'clean', label: 'Chữ nổi', bg: 'transparent', color: '#ffffff' },
+];
+
+export function openAddPreviewStickerSheet(onAdd) {
+  const ctl = ui.sheet(({ close }) => {
+    function Body() {
+      const [text, setText] = useState('');
+      const [styleId, setStyleId] = useState('pill');
+
+      const addText = (e) => {
+        e.preventDefault();
+        const t = text.trim();
+        if (!t) return;
+        const st = TEXT_STYLES.find((s) => s.id === styleId) || TEXT_STYLES[0];
+        vibrate(10);
+        onAdd({
+          id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'text',
+          value: t,
+          styleId: st.id,
+          bg: st.bg,
+          color: st.color,
+          x: 0.5,
+          y: 0.5,
+          scale: 1,
+          rot: 0,
+        });
+        close();
+      };
+
+      const addEmoji = (em) => {
+        vibrate(8);
+        onAdd({
+          id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'emoji',
+          value: em,
+          x: 0.5,
+          y: 0.48,
+          scale: 1,
+          rot: 0,
+        });
+        close();
+      };
+
+      return (
+        <div className="gold-sheet preview-sticker-sheet">
+          <div className="gold-sheet-head">
+            <h2>Thêm Chữ &amp; Sticker</h2>
+            <p>Kéo tự do trên ảnh — tự động hút căn giữa &amp; kéo xuống thùng rác để xóa</p>
+          </div>
+          <form onSubmit={addText} className="fb-form">
+            <label className="fb-field">
+              <span>Nhập dòng chữ nổi</span>
+              <input
+                type="text"
+                maxLength={48}
+                placeholder="Ví dụ: Đi cà phê thôi nào ☕️"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <div className="pst-style-row">
+              {TEXT_STYLES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`pst-style-chip pressable ${styleId === s.id ? 'on' : ''}`}
+                  style={{ background: s.bg === 'transparent' ? 'rgba(255,255,255,0.12)' : s.bg, color: s.color }}
+                  onClick={() => setStyleId(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <button type="submit" className="btn btn-gold-cta" disabled={!text.trim()}>
+              Đặt chữ lên ảnh
+            </button>
+          </form>
+          <div className="pst-emoji-label">Hoặc chạm nhanh Sticker</div>
+          <div className="pst-emoji-grid">
+            {PREVIEW_STICKER_CHIPS.map((em) => (
+              <button key={em} type="button" className="pst-emoji-btn pressable" onClick={() => addEmoji(em)}>
+                {em}
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+    return <Body />;
+  }, { className: 'sheet-dark-elevated' });
+  return ctl;
+}
+
+export function drawPreviewStickersOnCanvas(ctx, size, stickers) {
+  if (!stickers?.length) return;
+  for (const item of stickers) {
+    ctx.save();
+    ctx.translate(item.x * size, item.y * size);
+    ctx.rotate(item.rot || 0);
+    const sc = item.scale || 1;
+    ctx.scale(sc, sc);
+
+    if (item.kind === 'emoji') {
+      const px = Math.round(size * 0.13);
+      ctx.font = `${px}px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = 'rgba(0,0,0,0.34)';
+      ctx.shadowBlur = Math.round(size * 0.014);
+      ctx.fillText(item.value, 0, 0);
+    } else {
+      const px = Math.round(size * 0.044);
+      ctx.font = `800 ${px}px system-ui, -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const metrics = ctx.measureText(item.value);
+      const padX = size * 0.036;
+      const padY = size * 0.02;
+      const bw = Math.min(size * 0.88, metrics.width + padX * 2);
+      const bh = px + padY * 2;
+      const r = bh / 2;
+
+      if (item.styleId !== 'clean') {
+        ctx.beginPath();
+        ctx.moveTo(-bw / 2 + r, -bh / 2);
+        ctx.arcTo(bw / 2, -bh / 2, bw / 2, bh / 2, r);
+        ctx.arcTo(bw / 2, bh / 2, -bw / 2, bh / 2, r);
+        ctx.arcTo(-bw / 2, bh / 2, -bw / 2, -bh / 2, r);
+        ctx.arcTo(-bw / 2, -bh / 2, bw / 2, -bh / 2, r);
+        ctx.closePath();
+        if (item.styleId === 'gold') {
+          const g = ctx.createLinearGradient(-bw / 2, -bh / 2, bw / 2, bh / 2);
+          g.addColorStop(0, '#FFE07D');
+          g.addColorStop(0.55, '#F5B841');
+          g.addColorStop(1, '#D9921E');
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = item.bg || 'rgba(18, 18, 22, 0.78)';
+        }
+        ctx.shadowColor = 'rgba(0,0,0,0.34)';
+        ctx.shadowBlur = Math.round(size * 0.018);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      } else {
+        ctx.shadowColor = 'rgba(0,0,0,0.75)';
+        ctx.shadowBlur = Math.round(size * 0.018);
+      }
+      ctx.fillStyle = item.color || '#ffffff';
+      ctx.fillText(item.value, 0, 1);
+    }
+    ctx.restore();
+  }
+}
+
+export function PreviewStickersLayer({ items, onUpdate, onDelete }) {
+  const layerRef = useRef(null);
+  const dragRef = useRef(null);
+  const [activeId, setActiveId] = useState(null);
+  const [snapGuide, setSnapGuide] = useState({ x: false, y: false });
+  const [overTrash, setOverTrash] = useState(false);
+  const lastSnapRef = useRef({ x: false, y: false });
+
+  if (!items?.length) return null;
+
+  const startDrag = (e, item, mode = 'move') => {
+    e.stopPropagation();
+    e.preventDefault();
+    const box = layerRef.current?.getBoundingClientRect();
+    if (!box || !box.width) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setActiveId(item.id);
+    const cxPx = box.left + item.x * box.width;
+    const cyPx = box.top + item.y * box.height;
+    dragRef.current = {
+      id: item.id,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      box,
+      origX: item.x,
+      origY: item.y,
+      origScale: item.scale || 1,
+      origRot: item.rot || 0,
+      cxPx,
+      cyPx,
+      startDist: Math.hypot(e.clientX - cxPx, e.clientY - cyPx) || 36,
+      startAng: Math.atan2(e.clientY - cyPx, e.clientX - cxPx),
+      overTrash: false,
+    };
+  };
+
+  const moveDrag = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    e.stopPropagation();
+    if (d.mode === 'move') {
+      let nx = Math.max(0.08, Math.min(0.92, d.origX + (e.clientX - d.startX) / d.box.width));
+      let ny = Math.max(0.08, Math.min(0.92, d.origY + (e.clientY - d.startY) / d.box.height));
+      const snapX = Math.abs(nx - 0.5) < 0.036;
+      const snapY = Math.abs(ny - 0.5) < 0.036;
+      if (snapX) nx = 0.5;
+      if (snapY) ny = 0.5;
+      if ((snapX && !lastSnapRef.current.x) || (snapY && !lastSnapRef.current.y)) {
+        vibrate(6);
+      }
+      lastSnapRef.current = { x: snapX, y: snapY };
+      setSnapGuide({ x: snapX, y: snapY });
+
+      const relX = (e.clientX - d.box.left) / d.box.width;
+      const relY = (e.clientY - d.box.top) / d.box.height;
+      const inTrash = relY > 0.78 && Math.abs(relX - 0.5) < 0.2;
+      if (inTrash !== d.overTrash) {
+        d.overTrash = inTrash;
+        setOverTrash(inTrash);
+        if (inTrash) vibrate(12);
+      }
+      onUpdate(d.id, { x: nx, y: ny });
+    } else {
+      const dist = Math.hypot(e.clientX - d.cxPx, e.clientY - d.cyPx) || 10;
+      const ang = Math.atan2(e.clientY - d.cyPx, e.clientX - d.cxPx);
+      const nextScale = Math.max(0.55, Math.min(2.4, d.origScale * (dist / d.startDist)));
+      const nextRot = d.origRot + (ang - d.startAng);
+      onUpdate(d.id, { scale: nextScale, rot: nextRot });
+    }
+  };
+
+  const endDrag = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    e.stopPropagation();
+    const shouldDelete = d.mode === 'move' && d.overTrash;
+    const delId = d.id;
+    dragRef.current = null;
+    setActiveId(null);
+    setSnapGuide({ x: false, y: false });
+    setOverTrash(false);
+    lastSnapRef.current = { x: false, y: false };
+    if (shouldDelete) {
+      vibrate(15);
+      onDelete(delId);
+    }
+  };
+
+  return (
+    <div ref={layerRef} className="vf-preview-stickers" data-when="preview">
+      {activeId && snapGuide.x ? <span className="vf-snap-guide vertical" aria-hidden="true" /> : null}
+      {activeId && snapGuide.y ? <span className="vf-snap-guide horizontal" aria-hidden="true" /> : null}
+      {activeId ? (
+        <div className={`vf-trash-zone ${overTrash ? 'hot' : ''}`} aria-hidden="true">
+          <Icon name="trash" />
+          <span>{overTrash ? 'Thả để xóa' : 'Kéo xuống đây để xóa'}</span>
+        </div>
+      ) : null}
+      {items.map((item) => {
+        const isDragging = activeId === item.id;
+        return (
+          <div
+            key={item.id}
+            className={`vf-psticker ${item.kind} ${isDragging ? 'dragging' : ''} ${isDragging && overTrash ? 'deleting' : ''}`}
+            style={{
+              left: `${item.x * 100}%`,
+              top: `${item.y * 100}%`,
+              transform: `translate(-50%, -50%) rotate(${(item.rot || 0) * (180 / Math.PI)}deg) scale(${(item.scale || 1) * (isDragging && overTrash ? 0.72 : 1)})`,
+            }}
+            onPointerDown={(e) => startDrag(e, item, 'move')}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          >
+            {item.kind === 'emoji' ? (
+              <span className="vf-psticker-emoji">{item.value}</span>
+            ) : (
+              <span
+                className={`vf-psticker-text st-${item.styleId || 'pill'}`}
+                style={{
+                  background: item.styleId === 'clean' ? 'transparent' : item.bg,
+                  color: item.color,
+                }}
+              >
+                {item.value}
+              </span>
+            )}
+            <span
+              className="vf-psticker-resize"
+              title="Kéo để xoay & chỉnh cỡ"
+              onPointerDown={(e) => startDrag(e, item, 'transform')}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+            >
+              <Icon name="rotate" />
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }

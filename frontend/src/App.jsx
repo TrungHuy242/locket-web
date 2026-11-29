@@ -94,7 +94,7 @@ function MaintenanceScreen({ onRetry }) {
   );
 }
 
-function Shell({ onSignOut }) {
+function Shell({ onSignOut, onSwitchAccount }) {
   const stack = useNav();
   const live = stack.filter((v) => !v.closing);
   // the page directly under the top one slides back or scales down into a stacked card, like iOS 18
@@ -119,7 +119,7 @@ function Shell({ onSignOut }) {
               <View key={view.id} view={{ ...view, root }} under={underOf(i)} className={view.type === 'admin' ? 'admin-view' : ''}>
                 <ErrorBoundary inline onClose={() => nav.pop(view.id)}>
                   <Suspense fallback={<div className="empty page-loading"><span className="spinner" /></div>}>
-                    <Screen view={view} onSignOut={onSignOut} />
+                    <Screen view={view} onSignOut={onSignOut} onSwitchAccount={onSwitchAccount} />
                   </Suspense>
                 </ErrorBoundary>
               </View>
@@ -136,6 +136,7 @@ const SHORTCUTS = { chat: 'chat', notifications: 'notifications', memories: 'mem
 
 export function App() {
   const [phase, setPhase] = useState('boot');   // boot | login | app | offline
+  const [sessionKey, setSessionKey] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const [portalOpen, setPortalOpen] = useState(false);
   const isAdmin = useApp((s) => s.isAdmin);
@@ -162,8 +163,8 @@ export function App() {
     setPhase('login');
   }, []);
 
-  const start = useCallback((session) => {
-    resetApp({ clearCache: false });
+  const start = useCallback((session, { clearCache = false } = {}) => {
+    resetApp({ clearCache });
     appStore.set({ user: session.user, isAdmin: !!session.isAdmin });
     registerPrefsSyncHandler((patch) => api.savePrefs(patch));
     registerGroupsSyncHandler((closeFriends) => api.savePrefs({ closeFriends }));
@@ -180,6 +181,13 @@ export function App() {
     if (params.has('open') || params.has('source')) window.history.replaceState(window.history.state, '', '/');
     if (target) setTimeout(() => nav.openRoot(target), 60);
   }, []);
+
+  const switchAccount = useCallback((session) => {
+    nav.closeAll();
+    ui.closeAll();
+    start(session, { clearCache: true });
+    setSessionKey((k) => k + 1);
+  }, [start]);
 
   const checkSession = useCallback(async () => {
     let s;
@@ -247,7 +255,7 @@ export function App() {
       {phase === 'offline' ? <OfflineScreen onRetry={retry} busy={retrying} /> : null}
       {showMaintenance ? (
         <MaintenanceScreen onRetry={retry} />
-      ) : phase === 'app' ? <Shell onSignOut={signOut} /> : phase === 'offline' ? null : (
+      ) : phase === 'app' ? <Shell key={sessionKey} onSignOut={signOut} onSwitchAccount={switchAccount} /> : phase === 'offline' ? null : (
         <div className="screen">
           <main id="app">
             {phase === 'login' ? <Login onAuthenticated={start} /> : null}

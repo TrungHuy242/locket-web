@@ -39,6 +39,8 @@ DEFAULT_PREFS: dict = {
     "filmDateStamp": False,
     "closeFriends": [],
     "restoredDays": [],
+    "hidden_moments": [],
+    "hiddenMoments": [],
     "lastLocation": None,
     "updatedAt": 0,
 }
@@ -138,6 +140,19 @@ def _sanitize_location(raw: object) -> Optional[dict]:
     }
 
 
+def _sanitize_hidden_moments(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for mid in raw:
+        s = str(mid or "").strip()[:120]
+        if s and s not in seen:
+            seen.add(s)
+            out.append(s)
+    return out[-500:]
+
+
 def _merge_prefs(raw: object) -> dict:
     base = copy.deepcopy(DEFAULT_PREFS)
     if not isinstance(raw, dict):
@@ -151,6 +166,10 @@ def _merge_prefs(raw: object) -> dict:
     base["filmDateStamp"] = bool(raw.get("filmDateStamp", False))
     base["closeFriends"] = _sanitize_groups(raw.get("closeFriends"))
     base["restoredDays"] = _sanitize_restored_days(raw.get("restoredDays"))
+    hidden_raw = raw.get("hidden_moments") if "hidden_moments" in raw else raw.get("hiddenMoments")
+    hidden = _sanitize_hidden_moments(hidden_raw)
+    base["hidden_moments"] = hidden
+    base["hiddenMoments"] = hidden
     base["lastLocation"] = _sanitize_location(raw.get("lastLocation"))
     base["updatedAt"] = int(raw.get("updatedAt") or 0)
     return base
@@ -183,6 +202,12 @@ def update_prefs(uid: str, patch: dict) -> dict:
                 cur["filmDateStamp"] = bool(patch["filmDateStamp"])
             if "closeFriends" in patch:
                 cur["closeFriends"] = patch["closeFriends"]
+            if "hidden_moments" in patch:
+                cur["hidden_moments"] = patch["hidden_moments"]
+                cur["hiddenMoments"] = patch["hidden_moments"]
+            elif "hiddenMoments" in patch:
+                cur["hidden_moments"] = patch["hiddenMoments"]
+                cur["hiddenMoments"] = patch["hiddenMoments"]
             if "lastLocation" in patch:
                 cur["lastLocation"] = patch["lastLocation"]
         merged = _merge_prefs(cur)
@@ -190,6 +215,41 @@ def update_prefs(uid: str, patch: dict) -> dict:
         _atomic_write_json(_prefs_path(u), merged)
     state_sync.mark_dirty()
     return merged
+
+
+def hide_moment(uid: str, moment_id: str) -> list[str]:
+    u = (uid or "").strip()
+    mid = (moment_id or "").strip()[:120]
+    if not u or not mid:
+        return []
+    with _LOCK:
+        cur = _merge_prefs(_read_json(_prefs_path(u), DEFAULT_PREFS))
+        items = list(cur["hidden_moments"])
+        if mid not in items:
+            items.append(mid)
+        clean = _sanitize_hidden_moments(items)
+        cur["hidden_moments"] = clean
+        cur["hiddenMoments"] = clean
+        cur["updatedAt"] = int(time.time() * 1000)
+        _atomic_write_json(_prefs_path(u), cur)
+    state_sync.mark_dirty(urgent=True)
+    return clean
+
+
+def unhide_moment(uid: str, moment_id: str) -> list[str]:
+    u = (uid or "").strip()
+    mid = (moment_id or "").strip()[:120]
+    if not u or not mid:
+        return []
+    with _LOCK:
+        cur = _merge_prefs(_read_json(_prefs_path(u), DEFAULT_PREFS))
+        clean = _sanitize_hidden_moments([x for x in cur["hidden_moments"] if x != mid])
+        cur["hidden_moments"] = clean
+        cur["hiddenMoments"] = clean
+        cur["updatedAt"] = int(time.time() * 1000)
+        _atomic_write_json(_prefs_path(u), cur)
+    state_sync.mark_dirty(urgent=True)
+    return clean
 
 
 def get_restored_days(uid: str) -> list[str]:

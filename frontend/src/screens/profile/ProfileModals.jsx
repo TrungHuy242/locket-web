@@ -511,9 +511,26 @@ const INFO_PAGES = {
   help: {
     title: 'Trung tâm trợ giúp',
     items: [
-      ['Làm sao chụp ảnh & quay video?', 'Chạm nhẹ nút chụp tròn để chụp ảnh tức thì, hoặc nhấn giữ nút chụp để quay video tối đa 10 giây.'],
-      ['Làm sao dùng Diện mạo, 2 Camera & Photobooth?', 'Chọn Photobooth, Diện mạo hoặc 2 Camera ngay trên thanh công cụ bên dưới khung ngắm máy ảnh!'],
-      ['Cách mở khóa Locket Gold?', 'Nhấn vào thẻ Locket Gold trên trang Hồ sơ để gửi yêu cầu mở khóa trực tiếp cho Quản trị viên.'],
+      [
+        'Chụp ảnh, Zoom 2 ngón & Lấy nét chạm',
+        'Chạm nút chụp để chụp ảnh hoặc nhấn giữ để quay video. Dùng 2 ngón tay chụm/phóng trực tiếp trên khung ngắm để zoom mượt; chạm bất kỳ điểm nào trên khung ngắm để hiện khung lấy nét vàng và kéo thanh trượt độ sáng dọc ngay bên cạnh.',
+      ],
+      [
+        'Nút ✨ Công cụ sáng tạo & Hẹn giờ chụp',
+        'Chạm nút ✨ ngay dưới khung ngắm để mở bảng chọn chế độ: Chụp thường, 2 Camera (trước + sau), Photobooth, Diện mạo AR, Hẹn giờ chụp (3s / 5s / 10s), Bộ lọc màu Film & CCD và Dấu ngày LED. Trên ảnh xem trước, bấm "Chữ / Nhãn" để dán thêm chữ/sticker có đường gióng căn giữa và vùng thùng rác kéo thả để xóa.',
+      ],
+      [
+        'Bảng tin, Nghe nhạc 30s & Chat thông minh',
+        'Ngay dưới ảnh trên Bảng tin có thanh phản hồi 1 chạm gồm 5 emoji gợi ý và ô nhắn tin nhanh. Chạm vào thẻ Smart Caption nhạc để phát đoạn nghe thử 30s trực tiếp, hoặc chọn "Ẩn khoảnh khắc này" trong menu ba chấm. Trong Tin nhắn, vuốt ngang tin nhắn để trích dẫn trả lời và bấm nút Thư viện để gửi ảnh trực tiếp.',
+      ],
+      [
+        'Locket Gold 3 tầng & Khôi phục đơn hàng',
+        'Nếu tài khoản đã có Locket Gold chính chủ trên app Locket, mở thẻ Locket Gold → "Khôi phục đơn hàng" để đồng bộ tức thì. Ngoài ra tài khoản VIP Admin hoặc được Quản trị viên kích hoạt sẽ mở khóa toàn bộ Chủ đề máy ảnh (Gold Luxe, Berry, Coquette, Midnight, Matcha), Biểu tượng ứng dụng, Huy hiệu Gold và Khôi phục chuỗi.',
+      ],
+      [
+        'Chuyển nhanh tài khoản, Recap 9:16 & Tải ZIP bạn bè',
+        'Dùng mục Chuyển nhanh tài khoản ngay trên trang Hồ sơ để lưu tối đa 5 phiên đăng nhập Locket an toàn trên thiết bị và chuyển đổi 1 chạm. Vào Thống kê & Recap để xuất Video Story dọc 9:16 kèm thẻ tổng kết số liệu, hoặc mở Hồ sơ bạn bè để tải trọn bộ ảnh/video ZIP của riêng người đó.',
+      ],
     ],
   },
   parents: {

@@ -17,9 +17,10 @@ const DEFAULTS = {
   cameraTheme: 'classic',
   watermark: true,
   filmDateStamp: false,
+  hiddenMoments: [],
 };
 
-const SYNCED_KEYS = new Set(['cameraTheme', 'appIcon', 'watermark', 'ghostView', 'filmDateStamp']);
+const SYNCED_KEYS = new Set(['cameraTheme', 'appIcon', 'watermark', 'ghostView', 'filmDateStamp', 'hiddenMoments']);
 
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* storage unavailable */ }
@@ -62,6 +63,8 @@ export function hydratePrefsFromServer(prefs) {
   if (typeof prefs.watermark === 'boolean') patch.watermark = prefs.watermark;
   if (typeof prefs.ghostView === 'boolean') patch.ghostView = prefs.ghostView;
   if (typeof prefs.filmDateStamp === 'boolean') patch.filmDateStamp = prefs.filmDateStamp;
+  const hiddenRaw = Array.isArray(prefs.hiddenMoments) ? prefs.hiddenMoments : prefs.hidden_moments;
+  if (Array.isArray(hiddenRaw)) patch.hiddenMoments = hiddenRaw.filter((x) => typeof x === 'string' && x);
   if (Object.keys(patch).length) {
     settingsStore.set(patch);
     try { localStorage.setItem(KEY, JSON.stringify(settingsStore.get())); } catch { /* ignore */ }

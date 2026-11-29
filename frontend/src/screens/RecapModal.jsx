@@ -139,13 +139,13 @@ function RecapBody({ close }) {
 
       {/* Video Recap Exporter */}
       <div className="recap-video-box">
-        <div className="section-label" style={{ marginTop: 0 }}><Icon name="film" /> Xuất Video Recap</div>
+        <div className="section-label" style={{ marginTop: 0 }}><Icon name="film" /> Xuất Video Recap Story 9:16</div>
         <div className="recap-video-btns">
           <button type="button" className="btn btn-gold btn-sm" disabled={!!exportState} onClick={() => handleExportVideo('month')}>
-            <Icon name="play" /> Video tháng này
+            <Icon name="play" /> Story tháng này (9:16)
           </button>
           <button type="button" className="btn btn-dark btn-sm" disabled={!!exportState} onClick={() => handleExportVideo('year')}>
-            <Icon name="sparkles" /> Video năm {new Date().getFullYear()}
+            <Icon name="sparkles" /> Story năm {new Date().getFullYear()} (9:16)
           </button>
         </div>
         {exportState ? (

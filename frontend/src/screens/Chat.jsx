@@ -7,7 +7,7 @@ import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { SkeletonBubbles, SkeletonGrid, SkeletonList, StateView } from '../ui/kit.jsx';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
-import { ago, clock, fullDate, isDesktop, thumb } from '../lib/format.js';
+import { ago, clock, fullDate, isDesktop, thumb, vibrate } from '../lib/format.js';
 import { MomentVideo } from './MomentPage.jsx';
 import { getSettings } from '../lib/settings.js';
 import { EMOJI_PALETTE, appStore, fold, getChatDraft, loadUnread, setChatDraft, useApp } from '../store.js';
@@ -16,6 +16,40 @@ import { ui } from '../ui/overlays.jsx';
 
 const LIST_POLL_MS = 8000;
 const ONLY_EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|‍|️){1,6}$/u;
+const REPLY_RE = /^↩ «([^»\n]{1,140})»\n([\s\S]*)$/;
+
+function parseReplyText(text) {
+  if (!text) return { quote: '', body: '' };
+  const match = REPLY_RE.exec(text);
+  if (!match) return { quote: '', body: text };
+  return { quote: match[1].trim(), body: match[2] };
+}
+
+function snippetOfMessage(m) {
+  const { body } = parseReplyText(m?.text || '');
+  const clean = body.replace(/\s+/g, ' ').trim();
+  if (clean) return clean.length > 56 ? `${clean.slice(0, 55)}…` : clean;
+  if (m?.moment?.video) return 'Video khoảnh khắc';
+  if (m?.moment?.image) return 'Ảnh khoảnh khắc';
+  return 'Tin nhắn';
+}
+
+async function squarePhotoBlob(file, size = 1020) {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const side = Math.min(bitmap.width, bitmap.height);
+    const sx = (bitmap.width - side) / 2;
+    const sy = (bitmap.height - side) / 2;
+    canvas.getContext('2d').drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (!blob) throw new Error('Không xử lý được ảnh đã chọn');
+    return blob;
+  } finally {
+    bitmap.close?.();
+  }
+}
 
 const dayLabel = (ms) => {
   const d = new Date(ms);
@@ -223,6 +257,7 @@ function MomentPicker({ onPick }) {
 export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) {
   const threadRef = useRef(null);
   const inputRef = useRef(null);
+  const galleryRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [outbox, setOutbox] = useState([]);          // { id, text, moment, createdAt, status: 'sending'|'failed' }
   const [meta, setMeta] = useState({ conversationId: null, read: 0, delivered: 0 });
@@ -230,6 +265,11 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
   const [status, setStatus] = useState('loading');   // loading | ready | error
   const [error, setError] = useState('');
   const [canSend, setCanSend] = useState(false);
+  const [replyTo, setReplyTo] = useState(null);      // { id, sender, snippet, momentId }
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const [swipeDrag, setSwipeDrag] = useState(null);  // { id, offset, ready }
+  const swipeRef = useRef(null);
+  const justSwipedAt = useRef(0);
   const stick = useRef(true);
   const keepHeight = useRef(0);
   const messagesRef = useRef(messages);
@@ -297,6 +337,7 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
     const saved = getChatDraft(peer.uid);
     if (inputRef.current) inputRef.current.value = saved;
     setCanSend(!!saved.trim());
+    setReplyTo(null);
     loadLatest(true);
     if (isDesktop()) setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 350);
     return () => loadUnread();
@@ -321,6 +362,62 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
     if (el.scrollTop < 140) loadOlder();
   };
 
+  const startReply = (m) => {
+    if (!m || m.status) return;
+    vibrate(10);
+    setReplyTo({
+      id: m.id,
+      sender: m.mine ? 'Bạn' : (peer.firstName || peer.name || 'Bạn bè'),
+      snippet: snippetOfMessage(m),
+      momentId: m.moment?.id || null,
+    });
+    setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 40);
+  };
+
+  const onRowTouchStart = (e, m) => {
+    if (m.status || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    swipeRef.current = { id: m.id, mine: !!m.mine, x: t.clientX, y: t.clientY, locked: null, ready: false, offset: 0, msg: m };
+  };
+
+  const onRowTouchMove = (e) => {
+    const s = swipeRef.current;
+    if (!s || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - s.x;
+    const dy = t.clientY - s.y;
+    if (s.locked === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      s.locked = Math.abs(dx) > Math.abs(dy) * 1.25 ? 'x' : 'y';
+    }
+    if (s.locked !== 'x') return;
+    // Peer messages swipe right; own messages can swipe left or right cleanly
+    const rawPull = s.mine ? (dx < 0 ? -dx : dx) : Math.max(0, dx);
+    if (rawPull <= 0) {
+      if (s.offset !== 0) { s.offset = 0; setSwipeDrag(null); }
+      return;
+    }
+    const clamped = Math.min(76, rawPull);
+    const dir = s.mine && dx < 0 ? -1 : 1;
+    const offset = Math.round(dir * clamped * 0.72);
+    const ready = clamped >= 48;
+    if (ready && !s.ready) vibrate(10);
+    s.ready = ready;
+    s.offset = offset;
+    setSwipeDrag({ id: s.id, offset, ready });
+  };
+
+  const onRowTouchEnd = () => {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    if (!s) return;
+    if (Math.abs(s.offset) > 8) justSwipedAt.current = Date.now();
+    const shouldReply = s.ready;
+    const targetMsg = s.msg;
+    setSwipeDrag(null);
+    if (shouldReply && targetMsg) startReply(targetMsg);
+  };
+
   const deliver = async (item) => {
     setOutbox((box) => box.map((x) => (x.id === item.id ? { ...x, status: 'sending' } : x)));
     try {
@@ -336,15 +433,66 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
 
   const send = (e) => {
     e.preventDefault();
-    const text = inputRef.current.value.trim();
-    if (!text) return;
+    const raw = inputRef.current.value.trim();
+    if (!raw) return;
+    const activeReply = replyTo;
+    const text = activeReply
+      ? `↩ «${activeReply.sender}: ${activeReply.snippet}»\n${raw}`
+      : raw;
     inputRef.current.value = '';
     setChatDraft(peer.uid, '');
     setCanSend(false);
+    setReplyTo(null);
     stick.current = true;
-    const item = { id: `tmp-${Date.now()}`, text, createdAt: Date.now(), status: 'sending' };
+    const item = {
+      id: `tmp-${Date.now()}`,
+      text,
+      moment: activeReply?.momentId ? { id: activeReply.momentId } : undefined,
+      createdAt: Date.now(),
+      status: 'sending',
+    };
     setOutbox((box) => [...box, item]);
     deliver(item);
+  };
+
+  const onGalleryFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || sendingPhoto) return;
+    setSendingPhoto(true);
+    let previewUrl = '';
+    const tmpId = `tmp-photo-${Date.now()}`;
+    try {
+      const blob = await squarePhotoBlob(file, 1020);
+      previewUrl = URL.createObjectURL(blob);
+      stick.current = true;
+      setOutbox((box) => [...box, {
+        id: tmpId,
+        text: '',
+        moment: { id: null, image: previewUrl, localPreview: true },
+        createdAt: Date.now(),
+        status: 'sending',
+      }]);
+      const posted = await api.postMoment({
+        image: blob,
+        recipients: [peer.uid],
+        isPrivate: false,
+        caption: '',
+      });
+      if (posted?.id) {
+        await api.sendMessage(peer.uid, '', posted.id);
+      }
+      await loadLatest();
+      setOutbox((box) => box.filter((x) => x.id !== tmpId));
+      vibrate(12);
+      ui.success(`Đã gửi ảnh cho ${peer.firstName || peer.name}`);
+    } catch (err) {
+      setOutbox((box) => box.filter((x) => x.id !== tmpId));
+      ui.error(err.message || 'Không gửi được ảnh từ thư viện');
+    } finally {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setSendingPhoto(false);
+    }
   };
 
   const pickEmoji = (anchor) => {
@@ -379,14 +527,19 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
   };
 
   const onMessage = async (e, m) => {
+    if (Date.now() - justSwipedAt.current < 320) return;
     if (getSelection().toString() || !metaRef.current.conversationId) return;
     if (e.target.closest('.ref')) { openMoment(m.moment); return; }
     const cid = metaRef.current.conversationId;
     if (m.mine) {
-      const actions = [{ label: 'Thu hồi tin nhắn', value: 'unsend', destructive: true }];
-      if (m.text) actions.unshift({ label: 'Sao chép', value: 'copy' });
+      const actions = [
+        { label: 'Trả lời tin nhắn', value: 'reply' },
+        { label: 'Thu hồi tin nhắn', value: 'unsend', destructive: true },
+      ];
+      if (m.text) actions.splice(1, 0, { label: 'Sao chép', value: 'copy' });
       const choice = await ui.actionSheet({ title: fullDate(m.createdAt), actions });
-      if (choice === 'copy') navigator.clipboard?.writeText(m.text).then(() => ui.success('Đã sao chép'));
+      if (choice === 'reply') startReply(m);
+      if (choice === 'copy') navigator.clipboard?.writeText(parseReplyText(m.text).body || m.text).then(() => ui.success('Đã sao chép'));
       if (choice === 'unsend') {
         setMessages((list) => list.filter((x) => x.id !== m.id));
         try { await api.deleteMessage(cid, m.id); } catch (err) { ui.error(err.message); }
@@ -397,8 +550,8 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
     const anchor = e.currentTarget.querySelector('.bubble, .ref') || e.currentTarget;
     const above = e.currentTarget.getBoundingClientRect().top > 320;
     ui.popover(anchor, ({ close }) => (
-      <div className="emoji-pop">
-        {EMOJI_PALETTE.slice(0, 10).map((x) => (
+      <div className="emoji-pop chat-msg-pop">
+        {EMOJI_PALETTE.slice(0, 8).map((x) => (
           <button type="button" key={x} className={m.reaction === x ? 'sel' : ''} onClick={async () => {
             close();
             const next = m.reaction === x ? null : x;
@@ -407,6 +560,15 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
             loadLatest();
           }}>{x}</button>
         ))}
+        <button
+          type="button"
+          className="pop-reply-btn"
+          title="Trả lời tin nhắn"
+          aria-label="Trả lời tin nhắn"
+          onClick={() => { close(); startReply(m); }}
+        >
+          <Icon name="reply" />
+        </button>
       </div>
     ), { align: 'center', above });
   };
@@ -440,22 +602,50 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
           last = m.createdAt;
           const next = all[i + 1];
           const endOfRun = !next || next.mine !== m.mine || next.createdAt - m.createdAt > 5 * 60 * 1000 || !!m.status !== !!next.status;
-          const big = !m.moment && m.text && ONLY_EMOJI.test(m.text);
+          const parsed = parseReplyText(m.text);
+          const big = !m.moment && !parsed.quote && parsed.body && ONLY_EMOJI.test(parsed.body);
           const mine = m.mine || !!m.status;
+          const dragging = swipeDrag?.id === m.id ? swipeDrag : null;
           return (
             <div key={m.id} style={{ display: 'contents' }}>
               {stamp}
-              <div className={`msg-row ${mine ? 'mine' : ''} ${endOfRun ? 'end' : ''}`}>
+              <div
+                className={`msg-row ${mine ? 'mine' : ''} ${endOfRun ? 'end' : ''} ${dragging ? 'swiping' : ''}`}
+                onTouchStart={(e) => onRowTouchStart(e, m)}
+                onTouchMove={onRowTouchMove}
+                onTouchEnd={onRowTouchEnd}
+                onTouchCancel={onRowTouchEnd}
+              >
+                {dragging ? (
+                  <span className={`swipe-reply-ic ${dragging.ready ? 'ready' : ''} ${dragging.offset < 0 ? 'right' : 'left'}`} aria-hidden="true">
+                    <Icon name="reply" />
+                  </span>
+                ) : null}
                 {!mine ? <span className="msg-avatar">{endOfRun ? <Avatar user={peer} /> : null}</span> : null}
-                <div className={`msg ${mine ? 'mine' : ''} ${m.status ? `pending ${m.status}` : ''}`} title={fullDate(m.createdAt)} onClick={m.status ? undefined : (e) => onMessage(e, m)}>
+                <div
+                  className={`msg ${mine ? 'mine' : ''} ${m.status ? `pending ${m.status}` : ''}`}
+                  style={dragging ? { transform: `translate3d(${dragging.offset}px, 0, 0)`, transition: 'none' } : undefined}
+                  title={fullDate(m.createdAt)}
+                  onClick={m.status ? undefined : (e) => onMessage(e, m)}
+                >
                   {m.moment?.image ? (
                     <span className="ref">
-                      <img src={thumb(m.moment.image)} alt="Khoảnh khắc" loading="lazy" />
+                      <img src={m.moment.localPreview ? m.moment.image : thumb(m.moment.image)} alt="Khoảnh khắc" loading="lazy" />
                       {m.moment.video ? <span className="vid"><Icon name="play" /></span> : null}
                     </span>
                   ) : null}
                   {m.momentDeleted ? <span className="ref gone">Khoảnh khắc đã bị xóa</span> : null}
-                  {m.text ? <div className={`bubble ${big ? 'big' : ''}`}>{m.text}</div> : null}
+                  {m.text ? (
+                    <div className={`bubble ${big ? 'big' : ''} ${parsed.quote ? 'has-quote' : ''}`}>
+                      {parsed.quote ? (
+                        <div className="bubble-quote">
+                          <span className="bq-bar" />
+                          <span className="bq-text">{parsed.quote}</span>
+                        </div>
+                      ) : null}
+                      <span>{parsed.body}</span>
+                    </div>
+                  ) : null}
                   {m.reaction ? <span className="react">{m.reaction}</span> : null}
                 </div>
               </div>
@@ -471,9 +661,34 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
         {status === 'ready' && !all.length ? <div className="empty" style={{ marginTop: 'auto' }}><b>{peer.name}</b>Gửi lời chào đầu tiên.</div> : null}
       </div>
       <div className="composer">
+        {replyTo ? (
+          <div className="reply-banner">
+            <span className="rb-bar" />
+            <div className="rb-body">
+              <b><Icon name="reply" /> Đang trả lời {replyTo.sender}</b>
+              <span>{replyTo.snippet}</span>
+            </div>
+            <button type="button" className="rb-close" aria-label="Hủy trả lời" onClick={() => setReplyTo(null)}>
+              <Icon name="closeSm" />
+            </button>
+          </div>
+        ) : null}
         <form onSubmit={send}>
-          <button type="button" className="attach" aria-label="Gửi khoảnh khắc" title="Gửi khoảnh khắc" onClick={pickMoment}><Icon name="gallery" /></button>
-          <input ref={inputRef} type="text" placeholder="Gửi tin nhắn..." maxLength={1000} autoComplete="off" enterKeyHint="send"
+          <button
+            type="button"
+            className="attach"
+            aria-label="Chọn ảnh từ thư viện"
+            title="Chọn ảnh từ thư viện"
+            disabled={sendingPhoto}
+            onClick={() => galleryRef.current?.click()}
+          >
+            <Icon name="gallery" />
+          </button>
+          <input ref={galleryRef} type="file" accept="image/*" hidden onChange={onGalleryFile} />
+          <button type="button" className="attach" aria-label="Gửi khoảnh khắc đã đăng" title="Gửi khoảnh khắc đã đăng" onClick={pickMoment}>
+            <Icon name="grid" />
+          </button>
+          <input ref={inputRef} type="text" placeholder={replyTo ? `Trả lời ${replyTo.sender}…` : 'Gửi tin nhắn...'} maxLength={1000} autoComplete="off" enterKeyHint="send"
             onInput={(e) => { const v = e.currentTarget.value; setChatDraft(peer.uid, v); setCanSend(!!v.trim()); }} />
           <button type="button" className="attach emoji-btn" aria-label="Chèn biểu cảm" title="Chèn biểu cảm" onClick={(e) => pickEmoji(e.currentTarget)}><Icon name="emojiAdd" /></button>
           <button className="send" disabled={!canSend} aria-label="Gửi"><Icon name="arrowUp" /></button>

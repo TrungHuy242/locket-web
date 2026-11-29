@@ -217,7 +217,7 @@ def cancel_job(uid: str, job_id: str) -> bool:
         except OSError:
             pass
     if removed:
-        state_sync.mark_dirty()
+        state_sync.mark_dirty(urgent=True)
     return removed
 
 
@@ -325,7 +325,7 @@ def process_due_jobs(
             if isinstance(idx, list):
                 next_idx = [e for e in idx if str((e or {}).get("id") or "") not in done_ids]
                 _atomic_write_json(_index_path(), next_idx)
-        state_sync.mark_dirty()
+        state_sync.mark_dirty(urgent=True)
 
     return processed
 

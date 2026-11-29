@@ -19,7 +19,8 @@ export function CaptionPill({ overlay, playing = false, onPlay }) {
   const text = overlay.text || (music ? [music.title, music.artist].filter(Boolean).join(' – ') : '');
   const hasIcon = !!overlay.icon && (typeof overlay.icon === 'string' || overlay.icon.kind !== 'symbol' || SYMBOLS[overlay.icon.value]);
   if (!text && !hasIcon) return null;
-  const cls = `caption-pill ${overlay.type === 'music' ? 'music' : ''} ${isColored(overlay) ? 'colored' : ''} ${playing ? 'playing' : ''}`;
+  const isMusic = overlay.type === 'music' || !!music?.preview || !!music?.title;
+  const cls = `caption-pill ${isMusic ? 'music' : ''} ${isColored(overlay) ? 'colored' : ''} ${playing ? 'playing' : ''}`;
   const inner = (
     <>
       <OverlayIcon icon={overlay.icon} />
@@ -27,11 +28,18 @@ export function CaptionPill({ overlay, playing = false, onPlay }) {
       <span className="txt">{text}</span>
     </>
   );
-  if (music?.preview && onPlay) {
+  if (isMusic && onPlay) {
     return (
-      <button type="button" className={cls} style={overlayStyle(overlay)} onClick={(e) => { e.stopPropagation(); onPlay(music.preview); }}
-        title={[music.title, music.artist].filter(Boolean).join(' – ')} aria-label="Phát đoạn nhạc xem trước">
-        {inner}<span className="eq" aria-hidden="true"><i /><i /><i /></span>
+      <button
+        type="button"
+        className={cls}
+        style={overlayStyle(overlay)}
+        onClick={(e) => { e.stopPropagation(); onPlay(music?.preview || '', overlay); }}
+        title={[music?.title, music?.artist].filter(Boolean).join(' – ') || text}
+        aria-label={playing ? 'Dừng nghe thử nhạc 30 giây' : 'Phát đoạn nghe thử nhạc 30 giây'}
+      >
+        {inner}
+        <span className="eq" aria-hidden="true"><i /><i /><i /></span>
       </button>
     );
   }

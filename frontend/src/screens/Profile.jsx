@@ -74,18 +74,193 @@ async function squareBlob(file, size = 640) {
   }
 }
 
-export function Profile({ view }) {
+function AccountSwitcherSheet({ initialAccounts = [], onSwitched, onUpdated, onClose }) {
+  const inviteOnly = useSiteConfig((s) => !!s.inviteOnly);
+  const [accounts, setAccounts] = useState(initialAccounts);
+  const [loading, setLoading] = useState(!initialAccounts.length);
+  const [switchingUid, setSwitchingUid] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const reload = async () => {
+    try {
+      const res = await api.savedAccounts();
+      const list = res?.accounts || [];
+      setAccounts(list);
+      onUpdated?.(list);
+    } catch { /* ignore */ } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { reload(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSwitch = async (acc) => {
+    if (acc.active || switchingUid) return;
+    setSwitchingUid(acc.uid);
+    try {
+      const res = await api.switchAccount(acc.uid);
+      vibrate([10, 24, 10]);
+      onClose?.();
+      onSwitched?.(res);
+      ui.success(`Đã chuyển sang ${acc.name}`);
+    } catch (err) {
+      ui.error(err.message || 'Không chuyển được tài khoản');
+      reload();
+    } finally {
+      setSwitchingUid('');
+    }
+  };
+
+  const handleRemove = async (e, acc) => {
+    e.stopPropagation();
+    if (acc.active) return;
+    const ok = await ui.confirm(`Gỡ phiên của ${acc.name}?`, 'Tài khoản này sẽ bị xóa khỏi danh sách chuyển nhanh trên thiết bị này.', 'Gỡ phiên');
+    if (!ok) return;
+    try {
+      await api.removeSavedAccount(acc.uid);
+      const next = accounts.filter((a) => a.uid !== acc.uid);
+      setAccounts(next);
+      onUpdated?.(next);
+      ui.info(`Đã gỡ ${acc.name} khỏi danh sách chuyển nhanh`);
+    } catch (err) {
+      ui.error(err.message || 'Không gỡ được tài khoản');
+    }
+  };
+
+  const handleAddAccount = async (e) => {
+    e.preventDefault();
+    if (!email.trim() || !password || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await api.login(email.trim(), password, inviteCode.trim(), { keepSession: true });
+      vibrate([12, 30, 12]);
+      onClose?.();
+      onSwitched?.(res);
+      ui.success(`Đã đăng nhập & chuyển sang ${res?.user?.name || email.trim()}`);
+    } catch (err) {
+      ui.error(err.message || 'Đăng nhập thất bại');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="gold-sheet acct-sheet">
+      <div className="gold-sheet-head">
+        <h2>Chuyển nhanh tài khoản</h2>
+        <p>Lưu tối đa 5 phiên Locket trên trình duyệt này bằng cookie HttpOnly an toàn — chạm 1 lần để đổi tài khoản tức thì.</p>
+      </div>
+
+      <div className="acct-sheet-list">
+        {loading && !accounts.length ? (
+          <div className="empty" style={{ padding: '20px 0' }}><span className="spinner" /></div>
+        ) : accounts.map((acc) => (
+          <div
+            key={acc.uid}
+            role="button"
+            tabIndex={0}
+            className={`acct-item ${acc.active ? 'active' : ''}`}
+            onClick={() => handleSwitch(acc)}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleSwitch(acc); } }}
+          >
+            <Avatar user={acc} size={44} goldBadge={acc.badge === 'locket_gold'} />
+            <div className="acct-meta">
+              <b className="name-with-badge">
+                {acc.name}
+                <GoldBadgeMark user={acc} size={14} />
+              </b>
+              <small>{acc.username ? `@${acc.username}` : acc.email}</small>
+            </div>
+            {acc.active ? (
+              <span className="acct-active-pill">Đang dùng</span>
+            ) : switchingUid === acc.uid ? (
+              <span className="spinner" />
+            ) : (
+              <button
+                type="button"
+                className="acct-rm-btn"
+                aria-label={`Gỡ ${acc.name}`}
+                title="Gỡ khỏi danh sách chuyển nhanh"
+                onClick={(e) => handleRemove(e, acc)}
+              >
+                <Icon name="closeSm" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {!adding ? (
+        <button
+          type="button"
+          className="btn btn-gold-cta"
+          style={{ marginTop: 14 }}
+          disabled={accounts.length >= 5}
+          onClick={() => setAdding(true)}
+        >
+          <Icon name="plus" /> {accounts.length >= 5 ? 'Đã đạt giới hạn 5 tài khoản' : 'Thêm tài khoản Locket khác'}
+        </button>
+      ) : (
+        <form onSubmit={handleAddAccount} className="fb-form acct-add-form">
+          <div className="acct-add-head">
+            <b>Đăng nhập thêm tài khoản</b>
+            <button type="button" className="link-btn muted" onClick={() => setAdding(false)}>Hủy</button>
+          </div>
+          <label className="fb-field">
+            <span>Email tài khoản Locket</span>
+            <input type="email" required autoComplete="username" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="fb-field">
+            <span>Mật khẩu</span>
+            <input type="password" required autoComplete="current-password" placeholder="Nhập mật khẩu Locket" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+          {inviteOnly ? (
+            <label className="fb-field">
+              <span>Mã mời (nếu được yêu cầu)</span>
+              <input type="text" placeholder="Nhập mã mời" value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} />
+            </label>
+          ) : null}
+          <button type="submit" className="btn btn-gold-cta" disabled={submitting}>
+            {submitting ? 'Đang đăng nhập…' : 'Đăng nhập & giữ phiên cũ'}
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function Profile({ view, onSwitchAccount }) {
   const user = useApp((s) => s.user);
   const isAdmin = useApp((s) => s.isAdmin);
   const friendCount = useApp((s) => s.friends.length);
   const settings = useSettings();
   const { isGold: hasGold, goldSource, statusLabel: goldStatusLabel } = useGoldStatus();
   const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
+  const [savedAccounts, setSavedAccounts] = useState([]);
   const fileRef = useRef(null);
 
   useEffect(() => {
     api.me().then((u) => appStore.set((s) => (s.user ? { user: { ...s.user, ...u } } : {}))).catch(() => {});
+    api.savedAccounts().then((res) => setSavedAccounts(res?.accounts || [])).catch(() => {});
   }, []);
+
+  const openAccountSwitcher = () => {
+    const ctl = ui.sheet(
+      () => (
+        <AccountSwitcherSheet
+          initialAccounts={savedAccounts}
+          onUpdated={setSavedAccounts}
+          onSwitched={(session) => onSwitchAccount?.(session)}
+          onClose={() => ctl.close()}
+        />
+      ),
+      { className: 'sheet-dark-elevated' },
+    );
+  };
 
   const onFile = async (e) => {
     const file = e.target.files?.[0];
@@ -170,6 +345,9 @@ export function Profile({ view }) {
                 <Icon name="shield" />
               </button>
             ) : null}
+            <button type="button" className="icon-btn pressable" aria-label="Chuyển nhanh tài khoản" title="Chuyển nhanh tài khoản" onClick={openAccountSwitcher}>
+              <Icon name="switchUser" />
+            </button>
             <button type="button" className="icon-btn pressable" aria-label="Cài đặt" onClick={() => nav.push('settings', {}, 'bottom')}>
               <Icon name="gear" />
             </button>
@@ -280,6 +458,35 @@ export function Profile({ view }) {
               onClick={toggleGoldBadge}
             />
           </div>
+        </div>
+
+        {/* Multi-Account Fast Switcher Card */}
+        <div className="ios-sec-header">
+          <span className="ios-sec-muted">Tài khoản trên thiết bị</span>
+          <button type="button" className="ios-gold-link pressable" onClick={openAccountSwitcher}>
+            Quản lý
+          </button>
+        </div>
+        <div className="group">
+          <button type="button" className="cell acct-switch-cell" onClick={openAccountSwitcher}>
+            <span className="ic"><Icon name="switchUser" /></span>
+            <span className="grow">
+              Chuyển nhanh tài khoản
+              <span className="sub">
+                {savedAccounts.length > 1
+                  ? `${savedAccounts.length} tài khoản đã lưu · chạm để đổi ngay`
+                  : 'Lưu nhiều phiên Locket để chuyển đổi 1 chạm'}
+              </span>
+            </span>
+            {savedAccounts.length > 1 ? (
+              <span className="acct-mini-stack" aria-hidden="true">
+                {savedAccounts.slice(0, 3).map((acc) => (
+                  <Avatar key={acc.uid} user={acc} size={24} />
+                ))}
+              </span>
+            ) : null}
+            <span className="chev"><Icon name="chevRight" /></span>
+          </button>
         </div>
 
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={onFile} />

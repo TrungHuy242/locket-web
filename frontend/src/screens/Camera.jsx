@@ -31,7 +31,16 @@ const loadBoothEditor = () => import('./Photobooth.jsx');
 const PhotoboothEditor = lazy(() => loadBoothEditor().then((m) => ({ default: m.PhotoboothEditor })));
 import { StylePicker } from './camera/StylePicker.jsx';
 import { CropSheet } from './camera/CropSheet.jsx';
-import { BoothOverlays, CaptionEditor, CreativeToolsSheet, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
+import {
+  BoothOverlays,
+  CaptionEditor,
+  CreativeToolsSheet,
+  PreviewLayers,
+  PreviewStickersLayer,
+  RecipientsBar,
+  drawPreviewStickersOnCanvas,
+  openAddPreviewStickerSheet,
+} from './camera/CameraOverlays.jsx';
 import { DoodleOverlay, drawStrokesOnCanvas } from './camera/DoodleOverlay.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
 import { LiveThemeFrameOverlay, ThemeSparkleField } from './camera/ThemeFrameOverlay.jsx';
@@ -89,6 +98,18 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [themeFrameOn, setThemeFrameOn] = useState(true);
   useEffect(() => { setThemeFrameOn(true); }, [activeCamTheme.id]);
   const [filmId, setFilmId] = useState('none');
+  const [captureTimer, setCaptureTimer] = useState(0); // 0 | 3 | 5 | 10
+  const [timerCount, setTimerCount] = useState(0);
+  const timerStateRef = useRef({ running: false, cancel: false });
+  const [exposure, setExposure] = useState(0); // -1..1 EV / brightness offset
+  const exposureRef = useRef(0);
+  exposureRef.current = exposure;
+  const [focusBox, setFocusBox] = useState(null); // { x, y, key } | null (0..100%)
+  const focusTimerRef = useRef(0);
+  const [zoomToast, setZoomToast] = useState(false);
+  const zoomToastRef = useRef(0);
+  const pinchStateRef = useRef({ active: false, startDist: 0, startZoom: 1, endedAt: 0 });
+  const [previewStickers, setPreviewStickers] = useState([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [toolsThumb, setToolsThumb] = useState('');
   const activeFilm = getFilmPreset(filmId);
@@ -152,6 +173,87 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       const value = Math.min(c.caps.zoom.max, Math.max(c.caps.zoom.min, c.caps.zoom.min * z));
       c.track.applyConstraints({ advanced: [{ zoom: value }] }).catch(() => {});
     }
+  }, []);
+
+  const applyExposure = useCallback((ev) => {
+    const clamped = Math.max(-1, Math.min(1, ev));
+    setExposure(clamped);
+    exposureRef.current = clamped;
+    const c = cam.current;
+    if (c.caps.exposureCompensation && c.track && c.track.readyState === 'live') {
+      const min = c.caps.exposureCompensation.min ?? -2;
+      const max = c.caps.exposureCompensation.max ?? 2;
+      const val = clamped >= 0 ? clamped * max : -clamped * min;
+      c.track.applyConstraints({ advanced: [{ exposureCompensation: val }] }).catch(() => {});
+    }
+  }, []);
+
+  const flashZoomHud = useCallback(() => {
+    setZoomToast(true);
+    clearTimeout(zoomToastRef.current);
+    zoomToastRef.current = setTimeout(() => setZoomToast(false), 950);
+  }, []);
+
+  const scheduleFocusHide = useCallback((ms = 3200) => {
+    clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => setFocusBox(null), ms);
+  }, []);
+
+  // Native 2-finger pinch-to-zoom on viewfinder ({ passive: false } prevents Safari page zoom)
+  useEffect(() => {
+    const el = vfRef.current;
+    if (!el) return undefined;
+    const distOf = (t0, t1) => Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+
+    const onTouchStart = (e) => {
+      if (previewRef.current || e.touches.length !== 2) return;
+      e.preventDefault();
+      pinchStateRef.current = {
+        active: true,
+        startDist: Math.max(12, distOf(e.touches[0], e.touches[1])),
+        startZoom: zoomRef.current,
+        endedAt: 0,
+      };
+      setFocusBox(null);
+    };
+    const onTouchMove = (e) => {
+      if (!pinchStateRef.current.active || e.touches.length !== 2 || previewRef.current) return;
+      e.preventDefault();
+      const d = distOf(e.touches[0], e.touches[1]);
+      const ratio = d / pinchStateRef.current.startDist;
+      const hwMax = cam.current.caps.zoom
+        ? Math.min(5, Math.max(3, cam.current.caps.zoom.max / (cam.current.caps.zoom.min || 1)))
+        : 4;
+      const next = Math.round(Math.max(1, Math.min(hwMax, pinchStateRef.current.startZoom * ratio)) * 20) / 20;
+      if (Math.abs(next - zoomRef.current) >= 0.04) {
+        zoomRef.current = next;
+        setZoom(next);
+        applyZoom(next);
+        flashZoomHud();
+      }
+    };
+    const onTouchEnd = (e) => {
+      if (pinchStateRef.current.active && e.touches.length < 2) {
+        pinchStateRef.current.active = false;
+        pinchStateRef.current.endedAt = performance.now();
+      }
+    };
+
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [applyZoom, flashZoomHud]);
+
+  useEffect(() => () => {
+    clearTimeout(focusTimerRef.current);
+    clearTimeout(zoomToastRef.current);
   }, []);
 
   const start = useCallback(async ({ forceRestart = false, fromUserGesture = false } = {}) => {
@@ -361,6 +463,9 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     c.facing = c.facing === 'user' ? 'environment' : 'user';
     localStorage.setItem('locket.facing', c.facing);
     setZoom(1);
+    setExposure(0);
+    exposureRef.current = 0;
+    setFocusBox(null);
     setSwitching(true);
     await start({ forceRestart: true, fromUserGesture: true });
   }, [start]);
@@ -411,6 +516,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setSelected(new Set());
     setSending('idle');
     setDoodleOpen(false);
+    setPreviewStickers([]);
+    setFocusBox(null);
     setThemeFrameOn(!!media.framed);
     cameraManager.pause('camera');
   }, [stopPreviewMusic]);
@@ -418,6 +525,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const exitPreview = useCallback(() => {
     stopPreviewMusic();
     setDoodleOpen(false);
+    setPreviewStickers([]);
     setPreview((p) => {
       if (p) { if (p.imageUrl) URL.revokeObjectURL(p.imageUrl); if (p.videoUrl) URL.revokeObjectURL(p.videoUrl); }
       return null;
@@ -721,6 +829,15 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         frameCanvas.width = frameCanvas.height = PHOTO_SIZE;
         drawSquare(frameCanvas.getContext('2d'), video, video.videoWidth, video.videoHeight, PHOTO_SIZE, { mirror: shouldMirror(), zoomBy: digitalZoom() });
       }
+      // Bake brightness fallback when hardware exposureCompensation isn't supported
+      if (!c.caps.exposureCompensation && Math.abs(exposureRef.current) > 0.01) {
+        const expCnv = document.createElement('canvas');
+        expCnv.width = expCnv.height = PHOTO_SIZE;
+        const ectx = expCnv.getContext('2d');
+        ectx.filter = `brightness(${(1 + exposureRef.current * 0.38).toFixed(2)})`;
+        ectx.drawImage(frameCanvas, 0, 0);
+        frameCanvas = expCnv;
+      }
       if (activeLookRef.current) {
         drawLookOnSquareCanvas(frameCanvas.getContext('2d'), PHOTO_SIZE, activeLookRef.current, faceBoxRef.current, lookManualRef.current);
       }
@@ -848,7 +965,39 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     vibrate(10);
   }, []);
 
-  const triggerPhoto = takePhoto;
+  const cancelCaptureTimer = useCallback(() => {
+    timerStateRef.current.cancel = true;
+    timerStateRef.current.running = false;
+    setTimerCount(0);
+  }, []);
+
+  const triggerPhoto = useCallback(async () => {
+    if (captureTimer <= 0) {
+      await takePhoto();
+      return;
+    }
+    const ts = timerStateRef.current;
+    if (ts.running) {
+      cancelCaptureTimer();
+      return;
+    }
+    ts.running = true;
+    ts.cancel = false;
+    try {
+      for (let n = captureTimer; n > 0; n -= 1) {
+        setTimerCount(n);
+        vibrate(6);
+        playBeep(n === 1);
+        await wait(1000);
+        if (ts.cancel || previewRef.current || !activeRef.current) return;
+      }
+      setTimerCount(0);
+      await takePhoto();
+    } finally {
+      ts.running = false;
+      setTimerCount(0);
+    }
+  }, [cancelCaptureTimer, captureTimer, takePhoto]);
 
   // Live Face Tracking loop (8 fps) — active only when a Look ("Diện mạo") is equipped
   useEffect(() => {
@@ -1076,12 +1225,37 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     return () => document.removeEventListener('keydown', onKey);
   }, [triggerPhoto]);
 
-  // double tap on the viewfinder flips the camera
-  const lastTap = useRef(0);
+  // Single tap on viewfinder: yellow focus reticle + vertical exposure slider; double tap flips camera
+  const lastTap = useRef({ t: 0, x: 0, y: 0 });
   const onViewfinderUp = (e) => {
-    if (preview || e.target.closest('button')) return;
+    if (preview || e.target.closest('button, input, .vf-exp-wrap, .live-look-prop')) return;
     const now = performance.now();
-    if (now - lastTap.current < 300) { lastTap.current = 0; flip(); } else lastTap.current = now;
+    // Ignore pointer up right after a 2-finger pinch gesture
+    if (pinchStateRef.current.active || now - pinchStateRef.current.endedAt < 280) return;
+    const prev = lastTap.current;
+    if (now - prev.t < 290 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 48) {
+      lastTap.current = { t: 0, x: 0, y: 0 };
+      clearTimeout(focusTimerRef.current);
+      setFocusBox(null);
+      flip();
+      return;
+    }
+    lastTap.current = { t: now, x: e.clientX, y: e.clientY };
+    const rect = vfRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return;
+    const x = Math.max(12, Math.min(88, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(14, Math.min(86, ((e.clientY - rect.top) / rect.height) * 100));
+    setFocusBox({ x, y, key: now });
+    vibrate(6);
+    scheduleFocusHide(3400);
+    // Try hardware point-of-interest focus if the camera driver supports it
+    const c = cam.current;
+    if (c.track && c.track.readyState === 'live') {
+      const adv = {};
+      if (Array.isArray(c.caps.focusMode) && c.caps.focusMode.includes('single-shot')) adv.focusMode = 'single-shot';
+      if (c.caps.pointsOfInterest) adv.pointsOfInterest = [{ x: x / 100, y: y / 100 }];
+      if (Object.keys(adv).length) c.track.applyConstraints({ advanced: [adv] }).catch(() => {});
+    }
   };
 
   /* ------------------------------------------------ gallery, crop, paste & drop */
@@ -1155,9 +1329,36 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     });
   };
 
-  const saveToDevice = () => {
+  const bakeFinalPhoto = useCallback(async () => {
+    if (!preview) return null;
+    if (preview.video || !previewStickers.length) return preview.image;
+    const base = preview.rawCanvas || preview.cleanCanvas;
+    let out;
+    if (base) {
+      out = document.createElement('canvas');
+      out.width = base.width || PHOTO_SIZE;
+      out.height = base.height || PHOTO_SIZE;
+      out.getContext('2d').drawImage(base, 0, 0, out.width, out.height);
+    } else if (preview.image) {
+      const bmp = await createImageBitmap(preview.image);
+      try {
+        out = document.createElement('canvas');
+        out.width = bmp.width || PHOTO_SIZE;
+        out.height = bmp.height || PHOTO_SIZE;
+        out.getContext('2d').drawImage(bmp, 0, 0, out.width, out.height);
+      } finally {
+        bmp.close?.();
+      }
+    }
+    if (!out) return preview.image;
+    drawPreviewStickersOnCanvas(out.getContext('2d'), out.width, previewStickers);
+    return (await toBlob(out)) || preview.image;
+  }, [preview, previewStickers]);
+
+  const saveToDevice = async () => {
     if (!preview) return;
-    const blob = preview.video || preview.image;
+    const blob = preview.video || (await bakeFinalPhoto());
+    if (!blob) return;
     downloadBlob(blob, `locket-${Date.now()}.${preview.video ? (blob.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg'}`);
   };
 
@@ -1169,7 +1370,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
     else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(preset.type)) caption = preset.text;
     try {
-      let image = preview.image;
+      let image = preview.video ? preview.image : (await bakeFinalPhoto());
       if (preview.library && trimStart > 0 && clipRef.current && preview.decodable) image = await stillAt(clipRef.current.v, trimStart);
       const moment = await api.postMoment({
         image, video: preview.video,
@@ -1184,7 +1385,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       setSending('done');
       setProgress(null);
       vibrate([10, 40, 10]);
-      if (getSettings().saveAfterSend) saveToDevice();
+      if (getSettings().saveAfterSend) await saveToDevice();
       if (preview.fromBooth) { setBoothShots(null); setBoothLook(null); }
       await wait(700);
       exitPreview();
@@ -1251,8 +1452,9 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
       let caption = (captionRef.current?.textContent || '').trim();
       if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
       else if (!caption && preset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(preset.type)) caption = preset.text;
+      const finalImg = (await bakeFinalPhoto()) || preview.image;
       await api.scheduleMoment({
-        image: preview.image,
+        image: finalImg,
         sendAt,
         caption,
         preset: preset?.key || '',
@@ -1286,16 +1488,21 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
     setToolsOpen(true);
   };
 
-  const hasCreativeActive = (mode === 'booth') || dualCam || !!activeLook || filmId !== 'none' || !!settings.filmDateStamp;
+  const hasCreativeActive = (mode === 'booth') || dualCam || !!activeLook || filmId !== 'none' || !!settings.filmDateStamp || captureTimer > 0;
 
   const placeholder = preset ? (preset.type === 'time' ? clock(Date.now()) : preset.text || 'Thêm một tin nhắn') : 'Thêm một tin nhắn';
   const zoomScale = cam.current.caps.zoom ? 1 : zoom;
+  const expFilter = !cam.current.caps.exposureCompensation && Math.abs(exposure) > 0.01
+    ? `brightness(${(1 + exposure * 0.38).toFixed(2)})`
+    : '';
+  const liveVideoFilter = [activeFilm.css, expFilter].filter(Boolean).join(' ');
+  const zoomLabel = `${Number(zoom.toFixed(1))}×`;
 
   return (
     <section className="page page-camera">
       {!preview ? <ThemeSparkleField theme={activeCamTheme} /> : null}
       <div className="cam-title" data-when="preview">Gửi đến...
-        <button type="button" className="icon-btn pressable" aria-label="Lưu vào máy" onClick={() => { saveToDevice(); ui.success('Đã lưu vào máy'); }}><Icon name="download" /></button>
+        <button type="button" className="icon-btn pressable" aria-label="Lưu vào máy" onClick={async () => { await saveToDevice(); ui.success('Đã lưu vào máy'); }}><Icon name="download" /></button>
       </div>
       <div ref={vfRef} className={`viewfinder ${mirrored ? 'mirror' : ''} ${switching ? 'switching' : ''} ${draggingFile ? 'dropping' : ''}`}
         style={{ '--zoom': zoomScale }} onPointerUp={onViewfinderUp}
@@ -1315,13 +1522,43 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         <video
           ref={videoRef}
           className="live"
-          style={activeFilm.css ? { filter: activeFilm.css } : undefined}
+          style={liveVideoFilter ? { filter: liveVideoFilter } : undefined}
           playsInline
           muted
           autoPlay
           onPlaying={() => setRecoverNeeded(null)}
         />
         {!preview ? <LiveThemeFrameOverlay theme={activeCamTheme} enabled={themeFrameOn} /> : null}
+        {!preview && zoomToast ? (
+          <div className="vf-zoom-hud" aria-live="polite">{zoomLabel}</div>
+        ) : null}
+        {!preview && focusBox ? (
+          <div
+            key={focusBox.key}
+            className="vf-focus-anchor"
+            style={{ left: `${focusBox.x}%`, top: `${focusBox.y}%` }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+          >
+            <span className="vf-focus-reticle" aria-hidden="true" />
+            <div className={`vf-exp-wrap ${focusBox.x > 68 ? 'left' : 'right'}`}>
+              <span className="vf-exp-sun" aria-hidden="true">☀</span>
+              <input
+                type="range"
+                min="-1"
+                max="1"
+                step="0.05"
+                value={exposure}
+                aria-label="Chỉnh độ sáng"
+                className="vf-exp-slider"
+                onChange={(e) => {
+                  applyExposure(Number(e.target.value));
+                  scheduleFocusHide(3600);
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
         {!preview && settings.filmDateStamp ? (
           <span className="vf-date-stamp" aria-hidden="true">{formatQuartzDate()}</span>
         ) : null}
@@ -1334,8 +1571,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
             onClear={() => setActiveLook(null)}
           />
         ) : null}
-        <BoothOverlays mode={mode} preview={preview} run={run} timerCount={0} booth={booth} boothRatio={boothRatio}
-          onCancel={cancelBooth} onFinishEarly={finishManualBooth}
+        <BoothOverlays mode={mode} preview={preview} run={run} timerCount={timerCount} booth={booth} boothRatio={boothRatio}
+          onCancel={cancelBooth} onFinishEarly={finishManualBooth} onCancelTimer={cancelCaptureTimer}
           onToggleShots={() => {
             const seq = [2, 3, 4, 6];
             const idx = seq.indexOf(booth.shots);
@@ -1352,6 +1589,13 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           canEditBooth={!!(preview?.fromBooth && boothShots?.length)}
           onEditBooth={onEditBoothFromPreview}
           onShotTime={onShotTime} onToggleSound={toggleSound} onTrim={onTrim} />
+        {preview && !preview.video && !doodleOpen ? (
+          <PreviewStickersLayer
+            items={previewStickers}
+            onUpdate={(id, patch) => setPreviewStickers((list) => list.map((it) => (it.id === id ? { ...it, ...patch } : it)))}
+            onDelete={(id) => setPreviewStickers((list) => list.filter((it) => it.id !== id))}
+          />
+        ) : null}
         {draggingFile ? <div className="vf-msg drop-hint"><b>Thả ảnh hoặc video vào đây</b><span>Hỗ trợ căn khung vuông 1:1</span></div> : null}
         {loadingFile ? <div className="vf-msg"><span className="spinner" /><span>Đang đọc video…</span></div> : null}
         {dualBusy ? (
@@ -1456,9 +1700,16 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           data-when="capture"
           aria-label="Thu phóng"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); const z = zoom === 1 ? 2 : 1; setZoom(z); applyZoom(z); }}
+          onClick={(e) => {
+            e.stopPropagation();
+            const z = zoom < 1.9 ? 2 : zoom < 2.9 ? 3 : 1;
+            zoomRef.current = z;
+            setZoom(z);
+            applyZoom(z);
+            flashZoomHud();
+          }}
         >
-          {zoom}×
+          {zoomLabel}
         </button>
 
         <button
@@ -1503,6 +1754,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
                 2 Camera <Icon name="closeSm" />
               </button>
             ) : null}
+            {captureTimer > 0 ? (
+              <button type="button" className="vf-badge-chip" onClick={() => setCaptureTimer(0)}>
+                <Icon name="timer" /> {captureTimer}s <Icon name="closeSm" />
+              </button>
+            ) : null}
             {activeLook ? (
               <button type="button" className="vf-badge-chip" onClick={() => setActiveLook(null)}>
                 {activeLook.name} <Icon name="closeSm" />
@@ -1523,6 +1779,13 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
 
         {preview && !preview.video && !doodleOpen ? (
           <div className="vf-preview-tools" data-when="preview">
+            <button
+              type="button"
+              className="vf-tool-pill pressable"
+              onClick={() => openAddPreviewStickerSheet((item) => setPreviewStickers((list) => [...list, item]))}
+            >
+              <Icon name="text" /> Chữ / Nhãn
+            </button>
             <button
               type="button"
               className="vf-tool-pill pressable"
@@ -1582,6 +1845,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         activeLookThumb={activeLook ? getLookThumbUrl(activeLook) : ''}
         filmId={filmId}
         filmDateStamp={!!settings.filmDateStamp}
+        captureTimer={captureTimer}
         previewThumb={toolsThumb}
         onSelectStandard={() => { setMode('photo'); setDualCam(false); setActiveLook(null); }}
         onSelectDual={() => { setMode('photo'); setDualCam(true); }}
@@ -1590,11 +1854,13 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
         onClearLook={() => setActiveLook(null)}
         onSelectFilm={(id) => setFilmId(id)}
         onToggleDateStamp={() => setSetting('filmDateStamp', !settings.filmDateStamp)}
+        onSelectTimer={(sec) => setCaptureTimer(sec)}
         onResetAll={() => {
           setMode('photo');
           setDualCam(false);
           setActiveLook(null);
           setFilmId('none');
+          setCaptureTimer(0);
           if (settings.filmDateStamp) setSetting('filmDateStamp', false);
         }}
       />

@@ -88,18 +88,28 @@ const enc = encodeURIComponent;
 export const api = {
   siteConfig: () => request('GET', '/api/site-config'),
   session: () => request('GET', '/api/session'),
-  login: (email, password, inviteCode = '') => request(
+  login: (email, password, inviteCode = '', { keepSession = false } = {}) => request(
     'POST',
     '/api/auth/login',
-    inviteCode ? { email, password, inviteCode } : { email, password },
+    {
+      email,
+      password,
+      ...(inviteCode ? { inviteCode } : {}),
+      ...(keepSession ? { keepSession: true } : {}),
+    },
     { quiet401: true },
   ),
   logout: () => request('POST', '/api/auth/logout'),
+  savedAccounts: () => request('GET', '/api/auth/accounts'),
+  switchAccount: (uid) => request('POST', '/api/auth/switch', { uid }),
+  removeSavedAccount: (uid) => request('DELETE', `/api/auth/accounts/${enc(uid)}`),
 
   me: (refresh = true) => request('GET', refresh ? '/api/me?refresh=true' : '/api/me'),
   restoreGoldPurchase: () => request('POST', '/api/me/gold/restore'),
   getPrefs: () => request('GET', '/api/me/prefs'),
   savePrefs: (patch) => request('PUT', '/api/me/prefs', patch),
+  hideMoment: (momentId) => request('POST', '/api/me/hidden-moments', { momentId }),
+  unhideMoment: (momentId) => request('DELETE', `/api/me/hidden-moments/${enc(momentId)}`),
   restoreStreak: (date = null) => request('POST', '/api/me/streak-restore', {
     ...(date ? { date } : {}),
     tz: -new Date().getTimezoneOffset(),
@@ -185,6 +195,28 @@ export const api = {
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-Locket-Client': 'web' },
         body: JSON.stringify({ ids }),
+      });
+    } catch {
+      reportNetwork(false);
+      throw new ApiError(navigator.onLine ? 'Mất kết nối tới máy chủ.' : 'Không có kết nối mạng.', 0);
+    }
+    reportNetwork(true);
+    if (!res.ok) {
+      let data = null;
+      try { data = await res.json(); } catch { /* ignore */ }
+      if (res.status === 401) onUnauthorized();
+      throw new ApiError(data?.error || `Lỗi ${res.status}`, res.status, data);
+    }
+    return res.blob();
+  },
+  exportFriendMemories: async (authorUid) => {
+    let res;
+    try {
+      res = await fetch('/api/memories/export', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-Locket-Client': 'web' },
+        body: JSON.stringify({ author: authorUid }),
       });
     } catch {
       reportNetwork(false);

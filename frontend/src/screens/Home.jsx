@@ -6,7 +6,7 @@ import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { getCameraTheme } from '../lib/cameraThemes.js';
 import { Icon } from '../lib/icons.jsx';
 import { ago, directImageUrl, directVideoUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
-import { useSettings } from '../lib/settings.js';
+import { setSetting, useSettings } from '../lib/settings.js';
 import { siteConfigStore, useSiteConfig } from '../lib/siteConfig.js';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { EMOJI_PALETTE, QUICK_EMOJI, appStore, loadFriends, loadNotifications, loadUnread, readFeedCache, refreshMe, useApp, writeFeedCache } from '../store.js';
@@ -151,7 +151,11 @@ export function Home({ under }) {
   const alive = useRef(true);
   const player = useRef(null);
 
-  const visible = useMemo(() => (filterUid ? moments.filter((m) => m.user.uid === filterUid) : moments), [moments, filterUid]);
+  const hiddenSet = useMemo(() => new Set(Array.isArray(settings.hiddenMoments) ? settings.hiddenMoments : []), [settings.hiddenMoments]);
+  const visible = useMemo(() => {
+    const base = hiddenSet.size ? moments.filter((m) => !hiddenSet.has(m.id)) : moments;
+    return filterUid ? base.filter((m) => m.user.uid === filterUid) : base;
+  }, [moments, filterUid, hiddenSet]);
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const current = index > 0 ? visible[index - 1] : null;
@@ -445,19 +449,36 @@ export function Home({ under }) {
     };
   }, [index, visible, covered]);
 
-  /* ------------------------------------------------ caption music */
+  /* ------------------------------------------------ caption music (direct 30s preview + fallback lookup) */
+  const musicPreviewCache = useRef(new Map());
   const stopMusic = useCallback(() => {
     player.current?.pause();
     setMusic(null);
   }, []);
-  const toggleMusic = useCallback((id, url) => {
+  const toggleMusic = useCallback(async (id, url, overlay) => {
     if (!player.current) {
       player.current = new Audio();
       player.current.addEventListener('ended', () => setMusic(null));
     }
     const a = player.current;
     if (music === id && !a.paused) { stopMusic(); return; }
-    a.src = url;
+    let srcUrl = url || musicPreviewCache.current.get(id) || '';
+    if (!srcUrl && overlay) {
+      const q = [overlay.music?.title, overlay.music?.artist].filter(Boolean).join(' ') || overlay.text || '';
+      if (q) {
+        try {
+          const res = await api.searchMusic(q);
+          const track = (res?.tracks || []).find((t) => t.previewProxy || t.previewUrl);
+          srcUrl = track?.previewProxy || track?.previewUrl || '';
+          if (srcUrl) musicPreviewCache.current.set(id, srcUrl);
+        } catch { /* ignore */ }
+      }
+    }
+    if (!srcUrl) {
+      ui.info('Bài hát này chưa có đoạn nghe thử 30s');
+      return;
+    }
+    a.src = srcUrl;
     setMusic(id);
     a.play().catch(() => { setMusic(null); ui.error('Không phát được đoạn nhạc này'); });
   }, [music, stopMusic]);
@@ -577,13 +598,32 @@ export function Home({ under }) {
   reactToRef.current = reactTo;
   const onQuickReact = useCallback((emoji) => reactToRef.current(emoji), []);
 
+  const hideMoment = async (m) => {
+    if (!m?.id) return;
+    const prev = Array.isArray(settings.hiddenMoments) ? settings.hiddenMoments : [];
+    const next = prev.includes(m.id) ? prev : [...prev, m.id];
+    setSetting('hiddenMoments', next, { sync: false });
+    vibrate(10);
+    try {
+      await api.hideMoment(m.id);
+      ui.success('Đã ẩn khoảnh khắc này khỏi bảng tin');
+    } catch (err) {
+      setSetting('hiddenMoments', prev, { sync: false });
+      ui.error(err.message || 'Không ẩn được khoảnh khắc này');
+    }
+  };
+
   const openMore = async () => {
     const m = current;
     if (!m) return;
-    const actions = [{ label: m.video ? 'Lưu video vào máy' : 'Lưu vào máy', value: 'save' }];
+    const actions = [
+      { label: m.video ? 'Lưu video vào máy' : 'Lưu vào máy', value: 'save' },
+      { label: 'Ẩn khoảnh khắc này', value: 'hide' },
+    ];
     if (m.mine) actions.push({ label: 'Xóa khoảnh khắc', value: 'delete', destructive: true });
     const choice = await ui.actionSheet({ actions });
     if (choice === 'save') saveMoment(m);
+    if (choice === 'hide') hideMoment(m);
     if (choice === 'delete') {
       if (!await ui.confirm('Xóa khoảnh khắc này?', 'Khoảnh khắc sẽ bị gỡ khỏi Locket của bạn bè.', 'Xóa')) return;
       try {
@@ -615,7 +655,10 @@ export function Home({ under }) {
   /* ------------------------------------------------ render */
   const who = filterUid && (filterUid === user.uid ? { uid: user.uid, name: 'Bạn', badge: showGoldBadge ? 'locket_gold' : null } : friends.find((f) => f.uid === filterUid));
   const filterLabel = who ? (who.firstName || who.name) : 'Mọi người';
-  const quick = (current?.suggestedReactions?.length ? current.suggestedReactions : QUICK_EMOJI).slice(0, 3);
+  const quick = useMemo(() => {
+    const base = [...(current?.suggestedReactions || []), ...QUICK_EMOJI];
+    return [...new Set(base)].slice(0, 5);
+  }, [current?.suggestedReactions]);
   const view = index === 0 ? 'camera' : 'feed';
   const views = activity[current?.id]?.viewers || [];
   const loadedCount = moments.length;
@@ -710,15 +753,30 @@ export function Home({ under }) {
       </nav>
 
       <footer className="feedbar">
-        <form className={`reply ${typing ? 'typing' : ''}`} hidden={!current || current.mine} onSubmit={sendReply}>
-          <input ref={replyRef} type="text" placeholder="Gửi tin nhắn..." maxLength={300} autoComplete="off" enterKeyHint="send"
-            onInput={(e) => setTyping(e.currentTarget.value.trim().length > 0)} />
-          <span className="quick">
-            {quick.map((e) => <button type="button" key={e} onClick={() => reactTo(e)}>{e}</button>)}
-            <button type="button" className="more-emoji" aria-label="Thêm cảm xúc" onClick={(e) => openEmojiPicker(e.currentTarget, reactTo)}><Icon name="emojiAdd" /></button>
-          </span>
-          <button className="send" aria-label="Gửi"><Icon name="arrowUp" /></button>
-        </form>
+        {current && !current.mine ? (
+          <div className="feed-quick-reply">
+            <div className="feed-emoji-strip" role="group" aria-label="Thả nhanh cảm xúc">
+              {quick.map((e) => (
+                <button type="button" key={e} className="feed-emoji-btn pressable" onClick={() => reactTo(e)} aria-label={`Thả ${e}`}>
+                  {e}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="feed-emoji-btn more pressable"
+                aria-label="Thêm cảm xúc"
+                onClick={(e) => openEmojiPicker(e.currentTarget, reactTo)}
+              >
+                <Icon name="emojiAdd" />
+              </button>
+            </div>
+            <form className={`reply ${typing ? 'typing' : ''}`} onSubmit={sendReply}>
+              <input ref={replyRef} type="text" placeholder={`Gửi tin nhắn tới ${current.user.firstName || current.user.name}...`} maxLength={300} autoComplete="off" enterKeyHint="send"
+                onInput={(e) => setTyping(e.currentTarget.value.trim().length > 0)} />
+              <button className="send" aria-label="Gửi"><Icon name="arrowUp" /></button>
+            </form>
+          </div>
+        ) : null}
         {current?.mine ? (
           <button type="button" className="activity glass-activity pressable" onClick={() => openActivity(current)}>
             <span className="act-spark" aria-hidden="true"><Icon name="sparkles" /></span>

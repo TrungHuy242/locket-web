@@ -5,7 +5,7 @@ import { getSettings } from './lib/settings.js';
 import { getAppName, siteConfigStore } from './lib/siteConfig.js';
 import { ui } from './ui/overlays.jsx';
 
-export const QUICK_EMOJI = ['💛', '🔥', '😍'];
+export const QUICK_EMOJI = ['💛', '🔥', '😍', '😂', '🫶'];
 export const EMOJI_PALETTE = ['💛', '💖', '🥰', '😂', '🔥', '💋', '🫶', '❤️', '😍', '💕', '🥺', '😮', '😢', '👏', '🎉'];
 
 const FEED_CACHE_KEY = 'locket.feedCache.v1';

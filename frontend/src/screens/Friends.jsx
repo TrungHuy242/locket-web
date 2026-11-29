@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
 import { Icon } from '../lib/icons.jsx';
-import { ago, fullDate, isDesktop, thumb } from '../lib/format.js';
+import { ago, downloadBlob, fullDate, isDesktop, thumb, vibrate } from '../lib/format.js';
+import { useSiteConfig } from '../lib/siteConfig.js';
 import { appStore, dropRelation, fold, loadFriends, useApp } from '../store.js';
 import { Navbar, nav } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
@@ -279,6 +280,8 @@ export function FriendProfile({ view }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [viewerIdx, setViewerIdx] = useState(null);
+  const [zipping, setZipping] = useState(false);
+  const zipEnabled = useSiteConfig((s) => s.features.zipExport !== false);
   // the live relationship from the store wins, so the page reacts at once to any action
   const relation = useApp((s) => {
     if (uid === s.user?.uid) return 'self';
@@ -305,6 +308,24 @@ export function FriendProfile({ view }) {
   const act = (fn) => async () => { if (await fn(user)) load(); };
   const message = () => { if (isDesktop()) nav.openRoot('chat', { peer: user }); else nav.push('thread', { peer: user }); };
   const memories = () => nav.push('memories', { author: uid });
+
+  const exportFriendZip = async () => {
+    if (zipping || !stats?.moments) return;
+    setZipping(true);
+    try {
+      const countLabel = stats.moments > 60 ? '60 khoảnh khắc mới nhất' : `${stats.moments} khoảnh khắc`;
+      ui.info(`Đang nén ${countLabel} của ${user?.firstName || user?.name || 'người bạn này'}…`, 2600);
+      const blob = await api.exportFriendMemories(uid);
+      const safeName = (user?.username || user?.firstName || 'friend').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'friend';
+      downloadBlob(blob, `locket-${safeName}-${new Date().toISOString().slice(0, 10)}.zip`);
+      vibrate([12, 30, 12]);
+      ui.success(`Đã tải trọn bộ ZIP của ${user?.firstName || user?.name || 'bạn bè'}!`);
+    } catch (err) {
+      ui.error(err.message || 'Không tạo được tệp ZIP');
+    } finally {
+      setZipping(false);
+    }
+  };
 
   return (
     <>
@@ -336,6 +357,11 @@ export function FriendProfile({ view }) {
           {rel === 'outgoing' ? <BusyButton className="btn btn-dark btn-sm" onClick={act(friendActions.cancel)}>Hủy lời mời</BusyButton> : null}
           {rel === 'none' ? <BusyButton className="btn btn-gold btn-sm" onClick={act(friendActions.add)}><Icon name="plus" /> Kết bạn</BusyButton> : null}
           {rel === 'blocked' ? <BusyButton className="btn btn-dark btn-sm" onClick={act(friendActions.unblock)}>Bỏ chặn</BusyButton> : null}
+          {zipEnabled && stats?.moments > 0 ? (
+            <button type="button" className="btn btn-dark btn-sm" disabled={zipping} onClick={exportFriendZip}>
+              <Icon name="download" /> {zipping ? 'Đang nén ZIP…' : 'Tải trọn bộ ZIP'}
+            </button>
+          ) : null}
           {data?.inviteLink ? <button type="button" className="btn btn-dark btn-sm" onClick={() => copyInvite(data.inviteLink)}><Icon name="link" /> Link</button> : null}
         </div>
 

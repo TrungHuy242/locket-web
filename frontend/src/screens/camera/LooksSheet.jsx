@@ -323,6 +323,10 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
   const wrapRef = useRef(null);
   const dragRef = useRef(null);
   const [editing, setEditing] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [snapGuide, setSnapGuide] = useState({ x: false, y: false });
+  const [overTrash, setOverTrash] = useState(false);
+  const lastSnapRef = useRef({ x: false, y: false });
 
   if (!look) return null;
   const p = resolveLookPlacement(look, faceBox, manual);
@@ -334,13 +338,20 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
     const box = wrapRef.current?.parentElement?.getBoundingClientRect();
     if (!box || !box.width) return;
     setEditing(true);
+    if (mode === 'move') setDragging(true);
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    const baseCx = p.cx - (manual?.dx || 0);
+    const baseCy = p.cy - (manual?.dy || 0);
     dragRef.current = {
       mode,
       startX: e.clientX,
       startY: e.clientY,
       boxW: box.width,
       boxH: box.height,
+      boxLeft: box.left,
+      boxTop: box.top,
+      baseCx,
+      baseCy,
       centerPxX: box.left + p.cx * box.width,
       centerPxY: box.top + p.cy * box.height,
       origDx: manual?.dx || 0,
@@ -349,6 +360,7 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
       origRot: manual?.rot || 0,
       startDist: Math.hypot(e.clientX - (box.left + p.cx * box.width), e.clientY - (box.top + p.cy * box.height)) || 40,
       startAng: Math.atan2(e.clientY - (box.top + p.cy * box.height), e.clientX - (box.left + p.cx * box.width)),
+      overTrash: false,
     };
   };
 
@@ -357,8 +369,29 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
     if (!d) return;
     e.stopPropagation();
     if (d.mode === 'move') {
-      const ndx = d.origDx + (e.clientX - d.startX) / d.boxW;
-      const ndy = d.origDy + (e.clientY - d.startY) / d.boxH;
+      let ndx = d.origDx + (e.clientX - d.startX) / d.boxW;
+      let ndy = d.origDy + (e.clientY - d.startY) / d.boxH;
+      const nextCx = d.baseCx + ndx;
+      const nextCy = d.baseCy + ndy;
+      const snapX = Math.abs(nextCx - 0.5) < 0.036;
+      const snapY = Math.abs(nextCy - 0.5) < 0.036;
+      if (snapX) ndx = 0.5 - d.baseCx;
+      if (snapY) ndy = 0.5 - d.baseCy;
+      if ((snapX && !lastSnapRef.current.x) || (snapY && !lastSnapRef.current.y)) {
+        vibrate(6);
+      }
+      lastSnapRef.current = { x: snapX, y: snapY };
+      setSnapGuide({ x: snapX, y: snapY });
+
+      const relX = (e.clientX - d.boxLeft) / d.boxW;
+      const relY = (e.clientY - d.boxTop) / d.boxH;
+      const inTrash = relY > 0.8 && Math.abs(relX - 0.5) < 0.18;
+      if (inTrash !== d.overTrash) {
+        d.overTrash = inTrash;
+        setOverTrash(inTrash);
+        if (inTrash) vibrate(12);
+      }
+
       onChangeManual({
         ...manual,
         dx: Math.max(-0.45, Math.min(0.45, ndx)),
@@ -374,51 +407,71 @@ export function LiveLookOverlay({ look, faceBox, manual, onChangeManual, onClear
   };
 
   const onUp = (e) => {
-    if (!dragRef.current) return;
+    const d = dragRef.current;
+    if (!d) return;
     e.stopPropagation();
+    const shouldDelete = d.mode === 'move' && d.overTrash;
     dragRef.current = null;
+    setDragging(false);
+    setSnapGuide({ x: false, y: false });
+    setOverTrash(false);
+    lastSnapRef.current = { x: false, y: false };
+    if (shouldDelete) {
+      vibrate(15);
+      onClear?.();
+    }
   };
 
   return (
-    <div
-      ref={wrapRef}
-      className={`live-look-prop ${editing ? 'editing' : ''}`}
-      style={{
-        left: `${p.cx * 100}%`,
-        top: `${p.cy * 100}%`,
-        width: `${p.size * 100}%`,
-        height: `${p.size * 100}%`,
-        transform: `translate(-50%, -50%) rotate(${(p.rot * 180) / Math.PI}deg)`,
-      }}
-      onPointerDown={(e) => onDown(e, 'move')}
-      onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
-      onWheel={(e) => {
-        e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.07 : 0.93;
-        onChangeManual({ ...manual, scale: Math.max(0.45, Math.min(2.2, (manual?.scale || 1) * factor)) });
-      }}
-    >
-      <img src={imgUrl} alt={look.name} draggable="false" />
-      <button
-        type="button"
-        className="look-handle close"
-        aria-label="Gỡ diện mạo"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => { e.stopPropagation(); onClear?.(); }}
-      >
-        <Icon name="closeSm" />
-      </button>
-      <span
-        className="look-handle transform"
-        title="Kéo để xoay & phóng to"
-        onPointerDown={(e) => onDown(e, 'transform')}
+    <>
+      {dragging && snapGuide.x ? <span className="vf-snap-guide vertical" aria-hidden="true" /> : null}
+      {dragging && snapGuide.y ? <span className="vf-snap-guide horizontal" aria-hidden="true" /> : null}
+      {dragging ? (
+        <div className={`vf-trash-zone ${overTrash ? 'hot' : ''}`} aria-hidden="true">
+          <Icon name="trash" />
+          <span>{overTrash ? 'Thả để xóa' : 'Kéo xuống đây để xóa'}</span>
+        </div>
+      ) : null}
+      <div
+        ref={wrapRef}
+        className={`live-look-prop ${editing ? 'editing' : ''} ${overTrash ? 'deleting' : ''}`}
+        style={{
+          left: `${p.cx * 100}%`,
+          top: `${p.cy * 100}%`,
+          width: `${p.size * 100}%`,
+          height: `${p.size * 100}%`,
+          transform: `translate(-50%, -50%) rotate(${(p.rot * 180) / Math.PI}deg) scale(${overTrash ? 0.72 : 1})`,
+        }}
+        onPointerDown={(e) => onDown(e, 'move')}
         onPointerMove={onMove}
         onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onWheel={(e) => {
+          e.preventDefault();
+          const factor = e.deltaY < 0 ? 1.07 : 0.93;
+          onChangeManual({ ...manual, scale: Math.max(0.45, Math.min(2.2, (manual?.scale || 1) * factor)) });
+        }}
       >
-        <Icon name="rotate" />
-      </span>
-    </div>
+        <img src={imgUrl} alt={look.name} draggable="false" />
+        <button
+          type="button"
+          className="look-handle close"
+          aria-label="Gỡ diện mạo"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => { e.stopPropagation(); onClear?.(); }}
+        >
+          <Icon name="closeSm" />
+        </button>
+        <span
+          className="look-handle transform"
+          title="Kéo để xoay & phóng to"
+          onPointerDown={(e) => onDown(e, 'transform')}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+        >
+          <Icon name="rotate" />
+        </span>
+      </div>
+    </>
   );
 }

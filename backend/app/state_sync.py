@@ -312,6 +312,7 @@ class HFStateSync:
     def status(self) -> dict:
         """Public non-sensitive backup and cache summary for the Settings UI."""
         with self._lock:
+            pushed_keys = list(self._pushed.keys())
             snap = {
                 "enabled": self.enabled,
                 "repoId": self.repo_id if self.enabled else None,
@@ -321,7 +322,14 @@ class HFStateSync:
                 "lastRestoreAt": self._last_restore_at,
                 "lastChanges": self._last_changes,
                 "lastError": self._last_error,
-                "syncedFiles": len(self._pushed),
+                "syncedFiles": len(pushed_keys),
+                "modules": {
+                    "sessions": sum(1 for k in pushed_keys if k.startswith("sessions/")),
+                    "userPrefs": sum(1 for k in pushed_keys if k.endswith("/prefs.json")),
+                    "webPushVapid": any(k == "admin/vapid.json" for k in pushed_keys),
+                    "webPushSubs": sum(1 for k in pushed_keys if k.endswith("/push_subs.json")),
+                    "scheduler": sum(1 for k in pushed_keys if "/scheduled/" in k or k == "admin/scheduled_index.json"),
+                },
             }
         thumb_bytes = 0
         video_bytes = 0

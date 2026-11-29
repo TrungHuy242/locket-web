@@ -1,6 +1,7 @@
 // Full-screen moment viewer shared by Memories, Notifications and FriendProfile.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api } from '../api.js';
 import { Avatar, GoldBadgeMark } from './Avatar.jsx';
 import { CaptionPill } from './CaptionPill.jsx';
 import { Icon } from '../lib/icons.jsx';
@@ -71,10 +72,22 @@ export function MemoryViewer({ list, index, hasMore, onIndex, onClose, onNeedMor
     else if (dy > 110 && Math.abs(dy) > Math.abs(dx)) close();
   };
 
-  const playMusic = (url) => {
+  const playMusic = async (url, overlay) => {
     if (!audio.current) { audio.current = new Audio(); audio.current.addEventListener('ended', () => setMusic(false)); }
     if (music) { audio.current.pause(); setMusic(false); return; }
-    audio.current.src = url;
+    let srcUrl = url;
+    if (!srcUrl) {
+      const q = [overlay?.music?.title, overlay?.music?.artist].filter(Boolean).join(' ') || overlay?.text || '';
+      if (q) {
+        try {
+          const res = await api.searchMusic(q);
+          const track = (res?.tracks || []).find((t) => t.previewProxy || t.previewUrl);
+          srcUrl = track?.previewProxy || track?.previewUrl || '';
+        } catch { /* fallback */ }
+      }
+    }
+    if (!srcUrl) { ui.info('Bài hát này chưa có đoạn nghe thử 30s'); return; }
+    audio.current.src = srcUrl;
     setMusic(true);
     audio.current.play().catch(() => { setMusic(false); ui.error('Không phát được đoạn nhạc này'); });
   };

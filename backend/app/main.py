@@ -235,9 +235,53 @@ async def http_error_handler(request: Request, exc: HTTPException):
     return JSONResponse({"error": exc.detail if isinstance(exc.detail, str) else "Lỗi"}, status_code=exc.status_code)
 
 
+VAULT_COOKIE = f"{config.COOKIE_NAME}_vault"
+MAX_SAVED_ACCOUNTS = 5
+
+
 def _set_cookie(response: Response, request: Request, sid: str) -> None:
     response.set_cookie(
         config.COOKIE_NAME, sid, max_age=config.SESSION_MAX_AGE, httponly=True, samesite="strict",
+        secure=config.COOKIE_SECURE or request.url.scheme == "https", path="/",
+    )
+
+
+def _valid_sid_token(token: str) -> bool:
+    return bool(token) and 16 <= len(token) <= 96 and all(ch.isalnum() or ch in "-_" for ch in token)
+
+
+def _read_vault_sids(request: Request) -> list[str]:
+    """Return opaque session IDs saved in THIS browser's HttpOnly vault cookie (+ active cookie)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    active_sid = (request.cookies.get(config.COOKIE_NAME) or "").strip()
+    raw_vault = (request.cookies.get(VAULT_COOKIE) or "").strip()
+    candidates = [active_sid] + (raw_vault.split(",") if raw_vault else [])
+    for tok in candidates:
+        s = tok.strip()
+        if _valid_sid_token(s) and s not in seen:
+            seen.add(s)
+            out.append(s)
+        if len(out) >= MAX_SAVED_ACCOUNTS:
+            break
+    return out
+
+
+def _set_vault_cookie(response: Response, request: Request, sids: list[str]) -> None:
+    clean: list[str] = []
+    seen: set[str] = set()
+    for tok in sids:
+        s = (tok or "").strip()
+        if _valid_sid_token(s) and s not in seen and store.get(s) is not None:
+            seen.add(s)
+            clean.append(s)
+        if len(clean) >= MAX_SAVED_ACCOUNTS:
+            break
+    if not clean:
+        response.delete_cookie(VAULT_COOKIE, path="/")
+        return
+    response.set_cookie(
+        VAULT_COOKIE, ",".join(clean), max_age=config.SESSION_MAX_AGE, httponly=True, samesite="strict",
         secure=config.COOKIE_SECURE or request.url.scheme == "https", path="/",
     )
 
@@ -324,6 +368,11 @@ class LoginBody(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
     inviteCode: str = Field(default="", max_length=64)
+    keepSession: bool = False
+
+
+class SwitchAccountBody(BaseModel):
+    uid: str = Field(min_length=1, max_length=128)
 
 
 def _apply_gold_profile(
@@ -401,7 +450,12 @@ def login(body: LoginBody, request: Request, response: Response):
     if pre_err is not None:
         raise HTTPException(status_code=pre_err[0], detail=pre_err[1])
 
-    store.destroy(request.cookies.get(config.COOKIE_NAME))
+    old_sid = (request.cookies.get(config.COOKIE_NAME) or "").strip()
+    vault_sids = _read_vault_sids(request)
+    if not body.keepSession and old_sid:
+        store.destroy(old_sid)
+        vault_sids = [s for s in vault_sids if s != old_sid]
+
     sid = store.new_id()
     folder = store.folder(sid)
     provider = LiveProvider(folder)
@@ -422,8 +476,27 @@ def login(body: LoginBody, request: Request, response: Response):
         shutil.rmtree(folder, ignore_errors=True)
         raise HTTPException(status_code=post_err[0], detail=post_err[1])
 
+    # Replace any stale saved session in THIS browser's vault for the same uid so accounts never duplicate
+    deduped_vault: list[str] = []
+    for existing_sid in vault_sids:
+        existing_prov = store.get(existing_sid)
+        if existing_prov is None:
+            continue
+        ex_uid, _ = provider_identity(existing_prov)
+        if uid and ex_uid == uid:
+            store.destroy(existing_sid)
+            continue
+        deduped_vault.append(existing_sid)
+
     store.register(sid, provider)
+    next_vault = [sid] + deduped_vault
+    if len(next_vault) > MAX_SAVED_ACCOUNTS:
+        for evicted in next_vault[MAX_SAVED_ACCOUNTS:]:
+            store.destroy(evicted)
+        next_vault = next_vault[:MAX_SAVED_ACCOUNTS]
+
     _set_cookie(response, request, sid)
+    _set_vault_cookie(response, request, next_vault)
     client_ip = _client_ip(request)
     admin_store.record_login(user, email=email_clean, ip=client_ip, invited=used_invite)
     enriched = _apply_gold_profile(user, uid=uid, email=email_clean, is_admin=is_adm)
@@ -435,11 +508,137 @@ def login(body: LoginBody, request: Request, response: Response):
 
 @app.post("/api/auth/logout")
 def logout(request: Request, response: Response):
-    store.destroy(request.cookies.get(config.COOKIE_NAME))
+    cur_sid = (request.cookies.get(config.COOKIE_NAME) or "").strip()
+    remaining = [s for s in _read_vault_sids(request) if s != cur_sid]
+    store.destroy(cur_sid)
     response.delete_cookie(config.COOKIE_NAME, path="/")
+    _set_vault_cookie(response, request, remaining)
     # drop friends' photos / videos that /api/media let the browser cache privately on this device
     response.headers["Clear-Site-Data"] = '"cache"'
     return {"ok": True}
+
+
+@app.get("/api/auth/accounts")
+def list_saved_accounts(request: Request, response: Response, p: Provider = Depends(current)):
+    """List saved Locket accounts strictly scoped to THIS browser's HttpOnly vault cookie."""
+    active_sid = (request.cookies.get(config.COOKIE_NAME) or "").strip()
+    vault_sids = _read_vault_sids(request)
+    accounts: list[dict] = []
+    valid_sids: list[str] = []
+    seen_uids: set[str] = set()
+    for sid in vault_sids:
+        prov = store.get(sid)
+        if prov is None:
+            continue
+        try:
+            u = prov.me(refresh=False)
+        except Exception:
+            continue
+        uid, email = provider_identity(prov)
+        uid = uid or str((u or {}).get("uid") or "")
+        email = email or str((u or {}).get("email") or "")
+        if not uid or uid in seen_uids:
+            continue
+        is_adm = is_request_admin(request)[0] or config.is_admin_identity(uid, email)
+        if not is_adm and admin_store.is_banned(uid, email):
+            continue
+        seen_uids.add(uid)
+        valid_sids.append(sid)
+        enriched = _apply_gold_profile(u, uid=uid, email=email, is_admin=is_adm)
+        accounts.append({
+            "uid": uid,
+            "name": enriched.get("name") or enriched.get("firstName") or email or "Locket",
+            "firstName": enriched.get("firstName") or "",
+            "username": enriched.get("username") or "",
+            "email": email,
+            "avatar": enriched.get("avatar"),
+            "badge": enriched.get("badge"),
+            "isGold": bool(enriched.get("isGold")),
+            "goldSource": enriched.get("goldSource"),
+            "active": sid == active_sid,
+        })
+    if valid_sids:
+        _set_vault_cookie(response, request, valid_sids)
+    return {"accounts": accounts}
+
+
+@app.post("/api/auth/switch")
+def switch_saved_account(body: SwitchAccountBody, request: Request, response: Response, p: Provider = Depends(current)):
+    """Switch active HttpOnly session cookie to another saved account from THIS browser's vault."""
+    target_uid = body.uid.strip()
+    vault_sids = _read_vault_sids(request)
+    chosen_sid = None
+    chosen_prov = None
+    for sid in vault_sids:
+        prov = store.get(sid)
+        if prov is None:
+            continue
+        uid, _ = provider_identity(prov)
+        if not uid:
+            try:
+                uid = str((prov.me(refresh=False) or {}).get("uid") or "")
+            except Exception:
+                uid = ""
+        if uid == target_uid:
+            chosen_sid = sid
+            chosen_prov = prov
+            break
+    if chosen_sid is None or chosen_prov is None:
+        raise HTTPException(status_code=404, detail="Phiên của tài khoản này không còn trên thiết bị. Hãy đăng nhập lại.")
+    user = chosen_prov.me(refresh=False)
+    uid, email = provider_identity(chosen_prov)
+    uid = uid or str((user or {}).get("uid") or "")
+    email = email or str((user or {}).get("email") or "")
+    is_adm = is_request_admin(request)[0] or config.is_admin_identity(uid, email)
+    if not is_adm:
+        ban = admin_store.is_banned(uid, email)
+        if ban:
+            store.destroy(chosen_sid)
+            _set_vault_cookie(response, request, [s for s in vault_sids if s != chosen_sid])
+            reason = f" Lý do: {ban['reason']}" if ban.get("reason") else ""
+            raise HTTPException(status_code=403, detail=f"Tài khoản này đã bị hạn chế truy cập.{reason}")
+        if admin_store.is_maintenance():
+            raise HTTPException(status_code=503, detail=admin_store.maintenance_message())
+    if uid:
+        admin_store.touch_user(uid, user_info=user, email=email)
+    _set_cookie(response, request, chosen_sid)
+    reordered = [chosen_sid] + [s for s in vault_sids if s != chosen_sid]
+    _set_vault_cookie(response, request, reordered)
+    enriched = _apply_gold_profile(user, uid=uid, email=email, is_admin=is_adm)
+    out = {"authenticated": True, "user": enriched}
+    if is_adm:
+        out["isAdmin"] = True
+    return out
+
+
+@app.delete("/api/auth/accounts/{target_uid}")
+def remove_saved_account(target_uid: str, request: Request, response: Response, p: Provider = Depends(current)):
+    """Remove a saved session from THIS browser's vault cookie and destroy it on the server."""
+    active_sid = (request.cookies.get(config.COOKIE_NAME) or "").strip()
+    vault_sids = _read_vault_sids(request)
+    removed_sid = None
+    for sid in vault_sids:
+        prov = store.get(sid)
+        if prov is None:
+            continue
+        uid, _ = provider_identity(prov)
+        if not uid:
+            try:
+                uid = str((prov.me(refresh=False) or {}).get("uid") or "")
+            except Exception:
+                uid = ""
+        if uid == target_uid.strip():
+            removed_sid = sid
+            break
+    if removed_sid is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phiên tài khoản cần gỡ.")
+    store.destroy(removed_sid)
+    remaining = [s for s in vault_sids if s != removed_sid]
+    _set_vault_cookie(response, request, remaining)
+    signed_out = removed_sid == active_sid
+    if signed_out:
+        response.delete_cookie(config.COOKIE_NAME, path="/")
+    return {"ok": True, "signedOut": signed_out}
 
 
 # --------------------------------------------------------------------------- account
@@ -567,6 +766,10 @@ class StreakRestoreBody(BaseModel):
     tz: int = Field(default=0, ge=-840, le=840)
 
 
+class HideMomentBody(BaseModel):
+    momentId: str = Field(min_length=1, max_length=120)
+
+
 @app.get("/api/me/prefs")
 def get_my_prefs(p: Provider = Depends(current)):
     uid, _ = provider_identity(p)
@@ -579,6 +782,22 @@ def put_my_prefs(patch: dict, p: Provider = Depends(current)):
     uid, _ = provider_identity(p)
     uid = uid or str((p.me() or {}).get("uid") or "")
     return user_prefs.update_prefs(uid, patch)
+
+
+@app.post("/api/me/hidden-moments")
+def hide_my_moment(body: HideMomentBody, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    hidden = user_prefs.hide_moment(uid, body.momentId)
+    return {"ok": True, "hidden_moments": hidden, "hiddenMoments": hidden}
+
+
+@app.delete("/api/me/hidden-moments/{moment_id}")
+def unhide_my_moment(moment_id: str, p: Provider = Depends(current)):
+    uid, _ = provider_identity(p)
+    uid = uid or str((p.me() or {}).get("uid") or "")
+    hidden = user_prefs.unhide_moment(uid, moment_id)
+    return {"ok": True, "hidden_moments": hidden, "hiddenMoments": hidden}
 
 
 @app.post("/api/me/streak-restore")
@@ -788,7 +1007,8 @@ async def memories(
 
 
 class ExportBody(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=60)
+    ids: list[str] = Field(default_factory=list, max_length=60)
+    author: Optional[str] = Field(default=None, max_length=64)
 
 
 @app.get("/api/memories/stats")
@@ -808,9 +1028,15 @@ def _unlink_silent(path: Path) -> None:
 
 @app.post("/api/memories/export")
 async def memories_export(body: ExportBody, request: Request, p: Provider = Depends(current)):
-    """Download up to 60 of the authenticated user's synced moments as an uncompressed ZIP archive."""
+    """Download up to 60 of the authenticated user's synced moments (or a specific friend's album) as an uncompressed ZIP archive."""
     _require_feature(request, p, "zipExport", "Xuất ZIP Kỷ niệm")
-    targets = await run_in_threadpool(p.export_targets, body.ids)
+    ids = list(body.ids or [])
+    if not ids and body.author:
+        mem_page = await run_in_threadpool(lambda: p.memories(author=body.author.strip(), limit=60))
+        ids = [str(m.get("id") or "") for m in (mem_page.get("moments") or []) if isinstance(m, dict) and m.get("id")][:60]
+    if not ids:
+        raise HTTPException(status_code=422, detail="Chưa có khoảnh khắc nào để xuất ZIP.")
+    targets = await run_in_threadpool(p.export_targets, ids)
     if not targets:
         raise HTTPException(status_code=404, detail="Không tìm thấy khoảnh khắc nào để tải xuống.")
 
