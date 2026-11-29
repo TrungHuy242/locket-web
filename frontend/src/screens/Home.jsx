@@ -2,7 +2,7 @@
 // and on desktop the history panel. The feed is paged from the backend and polled for new moments.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { getCameraTheme } from '../lib/cameraThemes.js';
 import { Icon } from '../lib/icons.jsx';
 import { ago, directImageUrl, directVideoUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
@@ -515,14 +515,17 @@ export function Home({ under }) {
       <div>
         {options.map((o) => (
           <button type="button" key={o.uid || 'all'} onClick={() => { keepIdRef.current = null; setFilterUid(o.uid); goTo(1, false); close(); }}>
-            {o.user ? <Avatar user={o.user} size={32} /> : <span className="avatar" style={{ '--s': '32px' }}><Icon name="people" /></span>}
-            <span>{o.name}</span>
+            {o.user ? <Avatar user={o.user} size={32} goldBadge={o.uid === user.uid ? showGoldBadge : undefined} /> : <span className="avatar" style={{ '--s': '32px' }}><Icon name="people" /></span>}
+            <span className="name-with-badge">
+              {o.name}
+              {o.user ? <GoldBadgeMark user={o.user} show={o.uid === user.uid ? showGoldBadge : undefined} size={14} /> : null}
+            </span>
             {o.uid === filterUid ? <span className="check"><Icon name="check" /></span> : null}
           </button>
         ))}
       </div>
     ));
-  }, [friends, user, filterUid, goTo]);
+  }, [friends, user, filterUid, goTo, showGoldBadge]);
 
   const patchMoment = useCallback((id, fields) => {
     setMoments((list) => list.map((m) => (m.id === id ? { ...m, ...fields } : m)));
@@ -610,7 +613,7 @@ export function Home({ under }) {
   }, []);
 
   /* ------------------------------------------------ render */
-  const who = filterUid && (filterUid === user.uid ? { name: 'Bạn' } : friends.find((f) => f.uid === filterUid));
+  const who = filterUid && (filterUid === user.uid ? { uid: user.uid, name: 'Bạn', badge: showGoldBadge ? 'locket_gold' : null } : friends.find((f) => f.uid === filterUid));
   const filterLabel = who ? (who.firstName || who.name) : 'Mọi người';
   const quick = (current?.suggestedReactions?.length ? current.suggestedReactions : QUICK_EMOJI).slice(0, 3);
   const view = index === 0 ? 'camera' : 'feed';
@@ -634,8 +637,13 @@ export function Home({ under }) {
       style={{
         '--cam-shell-grad': camTheme.shellGrad,
         '--cam-shutter-ring': camTheme.shutterRing,
+        '--cam-shutter-glow': camTheme.shutterGlow || 'none',
+        '--cam-accent': camTheme.accent || '#ffc629',
         '--cam-pill-bg': camTheme.pillBg,
+        '--cam-pill-border': camTheme.pillBorder || 'rgba(255, 255, 255, 0.12)',
         '--cam-pill-text': camTheme.pillText,
+        '--cam-vf-btn-bg': camTheme.vfBtnBg || 'rgba(20, 20, 24, 0.56)',
+        '--cam-vf-btn-border': camTheme.vfBtnBorder || 'rgba(255, 255, 255, 0.16)',
       }}
     >
       {pullDist > 20 || refreshing ? (
@@ -665,7 +673,13 @@ export function Home({ under }) {
         </button>
         <div className="topbar-center">
           <button type="button" className="pill pill-friends" onClick={openFriends}><Icon name="people" />{friends.length ? `${friends.length} người bạn` : 'Thêm bạn bè'}</button>
-          <button type="button" className="pill pill-filter" onClick={(e) => openFilter(e.currentTarget)}>{filterLabel}<Icon name="chevDown" /></button>
+          <button type="button" className="pill pill-filter" onClick={(e) => openFilter(e.currentTarget)}>
+            <span className="name-with-badge">
+              {filterLabel}
+              {who ? <GoldBadgeMark user={who} size={15} /> : null}
+            </span>
+            <Icon name="chevDown" />
+          </button>
           {settings.ghostView && view === 'feed' ? (
             <span className="ghost-view-pill" title="Chế độ Ghost View đang bật — xem ảnh bạn bè không gửi thông báo đã xem">
               <Icon name="ghost" /> Ẩn danh

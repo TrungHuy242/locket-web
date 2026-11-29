@@ -2,7 +2,7 @@
 // author and period filters, accent-insensitive search, endless loading, multi-select ZIP export and viewer.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { Avatar } from '../components/Avatar.jsx';
+import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { MemoryViewer } from '../components/MemoryViewer.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { downloadBlob, fullDate, thumb } from '../lib/format.js';
@@ -155,7 +155,8 @@ export function Memories({ view }) {
         </button>
         {(facets?.authors || []).map((a) => (
           <button type="button" key={a.user.uid} onClick={() => { setAuthor(a.user.uid); close(); }}>
-            <Avatar user={a.user} size={32} /><span>{a.mine ? 'Bạn' : a.user.name}</span>
+            <Avatar user={a.user} size={32} />
+            <span className="name-with-badge">{a.mine ? 'Bạn' : a.user.name}<GoldBadgeMark user={a.user} size={14} /></span>
             <span className="cnt">{a.count}</span>
             {author === a.user.uid ? <span className="check"><Icon name="check" /></span> : null}
           </button>

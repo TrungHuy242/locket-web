@@ -1,7 +1,7 @@
 // Full-screen moment viewer shared by Memories, Notifications and FriendProfile.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Avatar } from './Avatar.jsx';
+import { Avatar, GoldBadgeMark } from './Avatar.jsx';
 import { CaptionPill } from './CaptionPill.jsx';
 import { Icon } from '../lib/icons.jsx';
 import { directImageUrl, directVideoUrl, downloadBlob, fullDate, prefetchAndDecodeImage, thumb } from '../lib/format.js';
@@ -101,7 +101,10 @@ export function MemoryViewer({ list, index, hasMore, onIndex, onClose, onNeedMor
       <header className="mem-viewer-top">
         <Avatar user={m.user} size={40} />
         <div className="who">
-          <b>{m.mine ? 'Bạn' : m.user.name}</b>
+          <b className="name-with-badge">
+            {m.mine ? 'Bạn' : m.user.name}
+            <GoldBadgeMark user={m.user} size={15} />
+          </b>
           <small>{m.user.username ? `@${m.user.username} · ` : ''}{m.approxDate ? '≈ ' : ''}{fullDate(m.createdAt)}</small>
         </div>
         <button type="button" className="icon-btn" aria-label="Lưu vào máy" onClick={save}><Icon name="download" /></button>

@@ -179,7 +179,7 @@ export function Profile({ view }) {
       <div className="view-scroll profile-v2-scroll">
         <div className="profile-head profile-head-v2">
           {hasGold ? <GoldCircularStamp since={user?.gold?.since} /> : null}
-          <button type="button" className={`avatar-btn avatar-clean pressable ${hasGold ? 'is-gold' : ''}`} aria-label="Ảnh đại diện" onClick={pickAvatar}>
+          <button type="button" className={`avatar-btn avatar-clean pressable ${showGoldBadge ? 'is-gold' : ''}`} aria-label="Ảnh đại diện" onClick={pickAvatar}>
             <Avatar user={user} goldBadge={showGoldBadge} />
           </button>
           <h1 className="name-with-badge">{user?.name || ''}<GoldBadgeMark show={showGoldBadge} size={22} /></h1>

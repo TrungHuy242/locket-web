@@ -1,8 +1,12 @@
-// Locket Gold Perks Sheet (1886), 36-Icon Picker without label clutter (1853/1834),
-// Crossfading 3D Phone-Card Camera Theme Carousel with real user photos (1723/1740/1781/1800/1817),
-// and User Feedback / Gold Request sheet. Zero cheap OS emojis — pure vector/3D graphics!
-import { useEffect, useMemo, useRef, useState } from 'react';
+// Locket Gold iOS Flagship Sheet:
+// - Glowing User Avatar Hero with metallic 2.5px Gold ring & 4-o'clock heart badge + Gold gradient title
+// - 3 Interactive Swipeable Preview Cards (Gold Ring & Badge, Live Camera Themes, iPhone Home Screen App Icons)
+// - 8 Official Locket Gold Perks with cohesive rounded metallic gold vector icons
+// - Shimmering Metallic Gold Pill CTA
+// Plus 36-Icon Picker, Full-Screen Synchronized Camera Theme Carousel, and User Feedback / Gold Request sheet.
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.js';
+import { Avatar, GoldBadgeMark } from '../../components/Avatar.jsx';
 import { APP_ICONS, getAppIconDataUrl, syncDocumentAppIcon } from '../../lib/appIcons.js';
 import { CAMERA_THEMES, formatEditionDate } from '../../lib/cameraThemes.js';
 import { thumb, vibrate } from '../../lib/format.js';
@@ -10,6 +14,13 @@ import { Icon } from '../../lib/icons.jsx';
 import { getSettings, setSetting, useSettings } from '../../lib/settings.js';
 import { useApp } from '../../store.js';
 import { ui } from '../../ui/overlays.jsx';
+import {
+  FourPointStarSvg,
+  LiveThemeFrameOverlay,
+  PastelBowSvg,
+  StrawberrySvg,
+  ThemeSparkleField,
+} from '../camera/ThemeFrameOverlay.jsx';
 
 export function useHasGold() {
   const isGold = useApp((s) => !!(s.user?.gold?.active || s.user?.badge === 'locket_gold'));
@@ -134,7 +145,7 @@ export function FeedbackSheet({ category = 'suggestion', onClose }) {
             onChange={(e) => setMessage(e.target.value)}
           />
         </label>
-        <button type="submit" className="btn btn-gold-cta" disabled={busy || message.trim().length < 2}>
+        <button type="submit" className="btn btn-gold-cta lgm-shimmer-btn" disabled={busy || message.trim().length < 2}>
           {busy ? 'Đang gửi…' : cfg.submitLabel}
         </button>
       </form>
@@ -147,110 +158,257 @@ export function openFeedbackSheet(category = 'suggestion') {
   return ctl;
 }
 
-// Bespoke 3D-shaded SVG artwork for Locket Gold perks (matches screenshot 1886 1:1 — zero OS emojis!)
+// Bespoke 3D-shaded metallic gold heart emblem
 export function GoldHeart3D({ size = 36 }) {
+  const uid = useId();
+  const gradId = `gh3d-${uid}`;
   return (
     <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
       <defs>
-        <radialGradient id="gh3d" cx="35%" cy="28%" r="72%">
-          <stop offset="0%" stopColor="#fff9c4" />
-          <stop offset="42%" stopColor="#facc15" />
-          <stop offset="82%" stopColor="#ca8a04" />
-          <stop offset="100%" stopColor="#78350f" />
+        <radialGradient id={gradId} cx="34%" cy="26%" r="74%">
+          <stop offset="0%" stopColor="#FFF7C2" />
+          <stop offset="40%" stopColor="#FFE07D" />
+          <stop offset="76%" stopColor="#E8A838" />
+          <stop offset="100%" stopColor="#A66A0C" />
         </radialGradient>
       </defs>
       <path
         d="M24 41.5c-.9 0-1.7-.3-2.4-.9C13.1 33.4 5.5 26.8 5.5 18.2 5.5 12 10.3 7.2 16.4 7.2c3.2 0 5.9 1.4 7.6 3.7 1.7-2.3 4.4-3.7 7.6-3.7 6.1 0 10.9 4.8 10.9 11 0 8.6-7.6 15.2-16.1 22.4-.7.6-1.5.9-2.4.9z"
-        fill="url(#gh3d)"
+        fill={`url(#${gradId})`}
       />
       <ellipse cx="16.5" cy="14.5" rx="4.4" ry="2.1" transform="rotate(-28 16.5 14.5)" fill="rgba(255,255,255,0.62)" />
     </svg>
   );
 }
 
-function PerkArtwork({ kind }) {
+// Cohesive rounded metallic gold vector icons for the 8 official Locket Gold perks
+function GoldPerkIcon({ kind }) {
+  const uid = useId();
+  const gid = `gpi-${kind}-${uid}`;
+  const def = (
+    <defs>
+      <linearGradient id={gid} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFF0AD" />
+        <stop offset="52%" stopColor="#F5B841" />
+        <stop offset="100%" stopColor="#C98515" />
+      </linearGradient>
+    </defs>
+  );
+
   switch (kind) {
-    case 'noads':
+    case 'badge':
       return (
-        <svg viewBox="0 0 44 44" width="34" height="34" fill="none">
-          <defs>
-            <linearGradient id="pkNoAds" x1="6" y1="6" x2="38" y2="38" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#ff6b6b" />
-              <stop offset="0.55" stopColor="#ef233c" />
-              <stop offset="1" stopColor="#9b0a1e" />
-            </linearGradient>
-          </defs>
-          <circle cx="22" cy="22" r="16" stroke="url(#pkNoAds)" strokeWidth="5.2" />
-          <path d="M11 11l22 22" stroke="url(#pkNoAds)" strokeWidth="5.2" strokeLinecap="round" />
-          <path d="M13 10.5a14 14 0 0 1 16-1" stroke="rgba(255,255,255,0.45)" strokeWidth="1.6" strokeLinecap="round" />
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <circle cx="12" cy="12" r="9.5" fill={`url(#${gid})`} />
+          <path
+            d="M12 16.6c-.32 0-.62-.12-.86-.34-2.25-2-4.34-3.82-4.34-6.22 0-1.8 1.38-3.18 3.12-3.18.9 0 1.68.4 2.08 1.04.4-.64 1.18-1.04 2.08-1.04 1.74 0 3.12 1.38 3.12 3.18 0 2.4-2.09 4.22-4.34 6.22-.24.22-.54.34-.86.34z"
+            fill="#1A1200"
+          />
+        </svg>
+      );
+    case 'themes':
+      return (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <rect x="3" y="6.5" width="18" height="13" rx="4" stroke={`url(#${gid})`} strokeWidth="2.1" />
+          <path d="M8.5 6.5l1.4-2.2h4.2l1.4 2.2" stroke={`url(#${gid})`} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="12" cy="13" r="3.4" stroke={`url(#${gid})`} strokeWidth="2" />
+          <path d="M18 3.2l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#FFE484" />
+        </svg>
+      );
+    case 'icons':
+      return (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2" fill={`url(#${gid})`} />
+          <rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2" stroke={`url(#${gid})`} strokeWidth="1.9" />
+          <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2" stroke={`url(#${gid})`} strokeWidth="1.9" />
+          <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="2.2" fill={`url(#${gid})`} opacity="0.65" />
+        </svg>
+      );
+    case 'streak':
+      return (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <path
+            d="M12.8 2.8c1.1 2.7 4.4 4.4 4.8 8.3.4 3.9-2.2 7.5-5.8 7.5-3.4 0-6-2.8-5.8-6.4.1-2.1 1-4.1 2.5-5.6-.1 1.2.4 2.2 1.2 2.9.6-3 2.3-4.9 3.1-6.7z"
+            fill={`url(#${gid})`}
+          />
+          <path d="M12 18.6c-1.4 0-2.5-1.1-2.5-2.5 0-1.5 1.1-2.6 2.5-3.8 1.4 1.2 2.5 2.3 2.5 3.8 0 1.4-1.1 2.5-2.5 2.5z" fill="#1A1200" opacity="0.55" />
         </svg>
       );
     case 'video':
       return (
-        <svg viewBox="0 0 44 44" width="34" height="34" fill="none">
-          <defs>
-            <linearGradient id="pkCamBody" x1="8" y1="16" x2="30" y2="36" gradientUnits="userSpaceOnUse">
-              <stop stopColor="#9ca3af" />
-              <stop offset="0.5" stopColor="#4b5563" />
-              <stop offset="1" stopColor="#1f2937" />
-            </linearGradient>
-          </defs>
-          <circle cx="14.5" cy="13.5" r="5.5" fill="#6b7280" stroke="#d1d5db" strokeWidth="1.5" />
-          <circle cx="25.5" cy="12.5" r="6.2" fill="#6b7280" stroke="#d1d5db" strokeWidth="1.5" />
-          <circle cx="14.5" cy="13.5" r="2" fill="#1f2937" />
-          <circle cx="25.5" cy="12.5" r="2.2" fill="#1f2937" />
-          <rect x="8" y="18.5" width="21" height="15" rx="4" fill="url(#pkCamBody)" stroke="#9ca3af" strokeWidth="1" />
-          <path d="M29 22.5l8-4v15l-8-4v-7z" fill="#6b7280" stroke="#d1d5db" strokeWidth="1" strokeLinejoin="round" />
-          <circle cx="14" cy="24" r="1.6" fill="#ef4444" />
-        </svg>
-      );
-    case 'views':
-      return (
-        <svg viewBox="0 0 44 44" width="34" height="34" fill="none">
-          <ellipse cx="14.5" cy="22" rx="7.5" ry="10.5" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.5" />
-          <ellipse cx="29.5" cy="22" rx="7.5" ry="10.5" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.5" />
-          <ellipse cx="12.8" cy="22.5" rx="3.8" ry="5.2" fill="#1e293b" />
-          <ellipse cx="27.8" cy="22.5" rx="3.8" ry="5.2" fill="#1e293b" />
-          <circle cx="11.6" cy="20.2" r="1.5" fill="#ffffff" />
-          <circle cx="26.6" cy="20.2" r="1.5" fill="#ffffff" />
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <rect x="2.8" y="6" width="13.4" height="12" rx="3.4" stroke={`url(#${gid})`} strokeWidth="2.1" />
+          <path d="M16.2 10.2l4.8-2.6v8.8l-4.8-2.6v-3.6z" fill={`url(#${gid})`} />
+          <circle cx="7.4" cy="10.4" r="1.4" fill="#FFE484" />
         </svg>
       );
     case 'roll':
       return (
-        <svg viewBox="0 0 44 44" width="34" height="34" fill="none">
-          <rect x="6" y="8" width="32" height="28" rx="5.5" fill="#d97706" stroke="#fbbf24" strokeWidth="2" />
-          <rect x="9.5" y="11.5" width="25" height="21" rx="3" fill="#38bdf8" />
-          <circle cx="28" cy="17" r="3" fill="#fde047" />
-          <path d="M9.5 29l7.5-7.5 5.5 5 5-4 7 6.5v3.5h-25V29z" fill="#22c55e" />
-          <path d="M9.5 32.5l6.5-5 5.5 5h-12z" fill="#15803d" />
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <rect x="3.2" y="4.2" width="17.6" height="15.6" rx="3.6" stroke={`url(#${gid})`} strokeWidth="2" />
+          <circle cx="8.6" cy="9.4" r="1.7" fill={`url(#${gid})`} />
+          <path d="M4.2 16.4l4.5-4.4 3.4 3.2 2.8-2.6 4.9 4.5" stroke={`url(#${gid})`} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case 'friends':
       return (
-        <svg viewBox="0 0 44 44" width="34" height="34" fill="none">
-          <path d="M22 4.5c2.2 4.2 7.5 6.8 8.8 12.8 1-1.5 1.8-3.4 1.6-5.6 3.5 3.4 5.6 8.2 5.1 13.4-.8 8-7.4 14.4-15.5 14.4S7.3 33.1 6.5 25.1c-.5-4.8 1.5-9.5 4.8-12.8-.2 2 .5 3.8 1.6 5.2 1.3-5.8 6.8-8.8 9.1-13z" fill="#f97316" />
-          <path d="M22 36.5c-.6 0-1.1-.2-1.6-.6-5.5-4.6-10.4-8.9-10.4-14.4 0-4 3.1-7.1 7-7.1 2.1 0 3.8.9 5 2.4 1.2-1.5 2.9-2.4 5-2.4 3.9 0 7 3.1 7 7.1 0 5.5-4.9 9.8-10.4 14.4-.5.4-1 .6-1.6.6z" fill="#ef4444" stroke="#fde047" strokeWidth="1.4" />
-          <ellipse cx="17.5" cy="19" rx="2.6" ry="1.3" transform="rotate(-25 17.5 19)" fill="rgba(255,255,255,0.55)" />
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <circle cx="9.2" cy="8.4" r="3.4" fill={`url(#${gid})`} />
+          <path d="M3.2 18.8c.4-3 2.8-5 6-5s5.6 2 6 5" stroke={`url(#${gid})`} strokeWidth="2.1" strokeLinecap="round" />
+          <circle cx="16.8" cy="9.6" r="2.5" stroke={`url(#${gid})`} strokeWidth="1.9" />
+          <path d="M16.8 14.4c2.1.2 3.8 1.7 4.2 4.1" stroke={`url(#${gid})`} strokeWidth="1.9" strokeLinecap="round" />
         </svg>
       );
+    case 'noads':
     default:
-      return <GoldHeart3D size={32} />;
+      return (
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          {def}
+          <circle cx="12" cy="12" r="8.8" stroke={`url(#${gid})`} strokeWidth="2.2" />
+          <path d="M6.2 6.2l11.6 11.6" stroke={`url(#${gid})`} strokeWidth="2.2" strokeLinecap="round" />
+        </svg>
+      );
   }
 }
 
-const GOLD_PERKS = [
-  { kind: 'noads', title: 'Không có quảng cáo!', desc: 'Không bao giờ nhìn thấy một quảng cáo nào nữa' },
-  { kind: 'video', title: 'Video Lockets', badge: 'Truy cập sớm!', desc: 'Ghi lại các video clip ngắn!' },
-  { kind: 'views', title: 'Lượt xem Locket', desc: 'Xem những người đã mở Locket của bạn' },
-  { kind: 'roll', title: 'Tải lên từ cuộn camera', desc: 'Chia sẻ các kỷ niệm từ thư viện của bạn' },
-  { kind: 'friends', title: 'Thêm bạn bè tùy ý', badge: 'Truy cập sớm!', desc: 'Thêm bao nhiêu bạn bè tùy ý!' },
-  { kind: 'icons', title: 'Biểu tượng ứng dụng tùy chỉnh', desc: 'Trang trí Màn hình chính của bạn', openIcons: true },
+const OFFICIAL_GOLD_PERKS = [
+  { kind: 'badge', title: 'Huy hiệu Gold', desc: 'Viền ảnh đại diện vàng kim & trái tim Gold nổi bật khắp ứng dụng' },
+  { kind: 'themes', title: 'Chủ đề máy ảnh', desc: 'Nhuộm nền toàn màn hình Camera & khung viền Gold Luxe, Berry, Coquette', action: 'themes' },
+  { kind: 'icons', title: 'Biểu tượng ứng dụng', desc: 'Tùy biến 36 biểu tượng Locket đẳng cấp trên Màn hình chính', action: 'icons' },
+  { kind: 'streak', title: 'Khôi phục chuỗi', desc: 'Giữ vững chuỗi ngày đăng khi bạn lỡ quên chụp một ngày', action: 'streak' },
+  { kind: 'video', title: 'Video dài hơn', desc: 'Quay và chia sẻ các đoạn video khoảnh khắc sắc nét dài hơn' },
+  { kind: 'roll', title: 'Tải từ thư viện', desc: 'Đăng ảnh & video có sẵn trực tiếp từ cuộn camera của bạn' },
+  { kind: 'friends', title: 'Không giới hạn bạn bè', desc: 'Kết nối thả ga với tất cả bạn bè và người thân yêu' },
+  { kind: 'noads', title: 'Không quảng cáo', desc: 'Trải nghiệm Locket thuần khiết, không bao giờ bị làm phiền' },
+];
+
+// Artistic fallback portrait data URIs when user has 0 moments yet
+const SAMPLE_PORTRAITS = [
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6d365"/><stop offset="1" stop-color="#fda085"/></linearGradient></defs><rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="96" r="42" fill="#3b2621"/><path d="M56 240c8-52 40-78 64-78s56 26 64 78z" fill="#291b18"/><circle cx="182" cy="54" r="18" fill="rgba(255,255,255,0.35)"/></svg>'),
+  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a18cd1"/><stop offset="1" stop-color="#fbc2eb"/></linearGradient></defs><rect width="240" height="240" fill="url(#g2)"/><circle cx="120" cy="98" r="40" fill="#2f2235"/><path d="M58 240c8-50 38-76 62-76s54 26 62 76z" fill="#231829"/></svg>'),
+];
+
+const PREVIEW_THEME_IDS = ['gold_luxe', 'berry', 'coquette', 'midnight', 'matcha'];
+const PREVIEW_ICON_IDS = ['dark_gold_3d', 'brushed_gold', 'pendant_3d', 'metal_pink', 'holo_blue', 'silk_obsidian'];
+
+const PREVIEW_TABS = [
+  { id: 'badge', label: 'Huy hiệu Gold' },
+  { id: 'themes', label: 'Chủ đề Camera' },
+  { id: 'icons', label: 'Biểu tượng App' },
 ];
 
 export function LocketGoldSheet({ reasonText = '', onClose }) {
   const user = useApp((s) => s.user);
+  const moments = useApp((s) => s.moments);
+  const settings = useSettings();
   const hasGold = useHasGold();
   const memberSince = formatVnMemberSince(user);
+
+  const carouselRef = useRef(null);
+  const [activeCard, setActiveCard] = useState(0);
+  const [previewBadgeOn, setPreviewBadgeOn] = useState(true);
+  const [previewThemeId, setPreviewThemeId] = useState(() => (
+    PREVIEW_THEME_IDS.includes(settings.cameraTheme) ? settings.cameraTheme : 'gold_luxe'
+  ));
+  const [previewIconId, setPreviewIconId] = useState(() => (
+    PREVIEW_ICON_IDS.includes(settings.appIcon) ? settings.appIcon : 'dark_gold_3d'
+  ));
+
+  const previewTheme = useMemo(
+    () => CAMERA_THEMES.find((t) => t.id === previewThemeId) || CAMERA_THEMES[1],
+    [previewThemeId],
+  );
+
+  const previewThemes = useMemo(
+    () => PREVIEW_THEME_IDS.map((id) => CAMERA_THEMES.find((t) => t.id === id)).filter(Boolean),
+    [],
+  );
+
+  const previewIcons = useMemo(
+    () => PREVIEW_ICON_IDS.map((id) => {
+      const def = APP_ICONS.find((x) => x.id === id) || APP_ICONS[0];
+      return { ...def, url: getAppIconDataUrl(def.id, 128) };
+    }),
+    [],
+  );
+
+  const selectedIcon = useMemo(
+    () => previewIcons.find((ic) => ic.id === previewIconId) || previewIcons[0],
+    [previewIcons, previewIconId],
+  );
+
+  const samplePhoto = useMemo(() => {
+    for (const m of moments || []) {
+      const src = m?.image || m?.thumbnailUrl || m?.imageUrl;
+      if (src) return thumb(src, 360);
+    }
+    if (user?.avatar) return thumb(user.avatar, 360);
+    return SAMPLE_PORTRAITS[0];
+  }, [moments, user?.avatar]);
+
+  const jumpToCard = (idx) => {
+    setActiveCard(idx);
+    const el = carouselRef.current;
+    const card = el?.children[idx];
+    card?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  };
+
+  const onCarouselScroll = (e) => {
+    const el = e.currentTarget;
+    const center = el.scrollLeft + el.clientWidth / 2;
+    let best = 0;
+    let bestDist = Infinity;
+    Array.from(el.children).forEach((child, idx) => {
+      const c = child.offsetLeft + child.offsetWidth / 2;
+      const d = Math.abs(c - center);
+      if (d < bestDist) { bestDist = d; best = idx; }
+    });
+    if (best !== activeCard) setActiveCard(best);
+  };
+
+  const applyThemeDirect = () => {
+    if (!hasGold) {
+      onClose?.();
+      openFeedbackSheet('gold_request');
+      return;
+    }
+    vibrate(12);
+    setSetting('cameraTheme', previewTheme.id);
+    ui.success(`Đã áp dụng chủ đề "${previewTheme.name}"`, 1600);
+  };
+
+  const applyIconDirect = () => {
+    if (!hasGold) {
+      onClose?.();
+      openFeedbackSheet('gold_request');
+      return;
+    }
+    vibrate(12);
+    setSetting('appIcon', selectedIcon.id);
+    syncDocumentAppIcon(selectedIcon.id, true);
+    ui.success(`Đã đổi biểu tượng "${selectedIcon.name}"`, 1500);
+  };
+
+  const handlePerkClick = (perk) => {
+    if (!perk.action) return;
+    if (perk.action === 'themes') {
+      onClose?.();
+      openCameraThemeSheet();
+    } else if (perk.action === 'icons') {
+      onClose?.();
+      openAppIconSheet();
+    } else if (perk.action === 'streak') {
+      onClose?.();
+      import('../RecapModal.jsx').then((m) => m.openRecap()).catch(() => {});
+    }
+  };
 
   const manageSub = () => {
     ui.actionSheet({
@@ -274,67 +432,299 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
     });
   };
 
+  const displayName = user?.name || user?.firstName || 'Bạn';
+
   return (
     <div className="locket-gold-modal">
       <button type="button" className="lgm-close pressable" aria-label="Đóng" onClick={onClose}>
         <Icon name="closeSm" />
       </button>
 
+      {/* Hero: Current User's Real Avatar wearing the Metallic Gold Ring & 4-o'clock Heart Badge */}
       <div className="lgm-hero">
-        <div className="lgm-glass-tile">
-          <GoldHeart3D size={38} />
+        <div className="lgm-hero-avatar-stage">
+          <span className="lgm-hero-halo" aria-hidden="true" />
+          <span className="lgm-hero-spark sp-1" aria-hidden="true"><FourPointStarSvg size={16} color="#FFF3B8" /></span>
+          <span className="lgm-hero-spark sp-2" aria-hidden="true"><FourPointStarSvg size={11} color="#F5B841" /></span>
+          <span className="lgm-hero-spark sp-3" aria-hidden="true"><FourPointStarSvg size={13} color="#FFE484" /></span>
+          <span className="lgm-hero-spark sp-4" aria-hidden="true"><FourPointStarSvg size={9} color="#FFF6D6" /></span>
+          <div className="lgm-hero-avatar">
+            <Avatar user={user} size={88} goldBadge />
+          </div>
         </div>
-        <h2>Locket Gold</h2>
+        <h2 className="lgm-gold-title">Locket Gold</h2>
         <p className="lgm-since">
-          {hasGold ? memberSince : 'Mở khóa trọn bộ đặc quyền Locket Gold VIP'}
+          {hasGold ? memberSince : 'Nâng tầm Locket với huy hiệu vàng, chủ đề & 36 biểu tượng'}
         </p>
         {reasonText ? <p className="gold-reason-note">{reasonText}</p> : null}
       </div>
 
-      <div className="lgm-cards">
-        {GOLD_PERKS.map((p) => {
-          const clickable = p.openIcons && hasGold;
-          const Tag = clickable ? 'button' : 'div';
-          return (
-            <Tag
-              key={p.title}
-              type={clickable ? 'button' : undefined}
-              className={`lgm-card ${clickable ? 'pressable' : ''}`}
-              onClick={clickable ? () => { onClose?.(); openAppIconSheet(); } : undefined}
+      {/* Interactive Swipeable Preview Cards */}
+      <div className="lgm-preview-wrap">
+        <div className="lgm-preview-tabs" role="tablist" aria-label="Xem trước tính năng Locket Gold">
+          {PREVIEW_TABS.map((tab, idx) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeCard === idx}
+              className={`lgm-ptab pressable ${activeCard === idx ? 'on' : ''}`}
+              onClick={() => jumpToCard(idx)}
             >
-              <span className="lgm-card-art"><PerkArtwork kind={p.kind} /></span>
-              <span className="lgm-card-body">
-                <span className="lgm-card-title-row">
-                  <b>{p.title}</b>
-                  {p.badge ? <i className="lgm-early-pill">{p.badge}</i> : null}
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div
+          ref={carouselRef}
+          className="lgm-preview-carousel"
+          onScroll={onCarouselScroll}
+        >
+          {/* Card 1: Live Gold Avatar Ring & Heart Badge Preview */}
+          <div className="lgm-pcard lgm-pcard-badge">
+            <div className="lgm-pcard-head">
+              <b>Huy hiệu &amp; Viền Gold</b>
+              <button
+                type="button"
+                className={`lgm-toggle-pill pressable ${previewBadgeOn ? 'on' : ''}`}
+                onClick={() => { vibrate(8); setPreviewBadgeOn((v) => !v); }}
+              >
+                {previewBadgeOn ? 'Đang đeo Gold' : 'Bản thường'}
+              </button>
+            </div>
+            <div className="lgm-badge-demo-stage">
+              <div className="lgm-demo-profile-row">
+                <Avatar user={user} size={54} goldBadge={previewBadgeOn} />
+                <div className="lgm-demo-profile-meta">
+                  <span className="name-with-badge lgm-demo-name">
+                    {displayName}
+                    <GoldBadgeMark show={previewBadgeOn} size={17} />
+                  </span>
+                  <small>{previewBadgeOn ? 'Hiển thị viền vàng & trái tim ở Feed, Chat, Bạn bè' : 'Chạm nút trên để bật thử huy hiệu Gold'}</small>
+                </div>
+              </div>
+              <div className="lgm-demo-mini-pills">
+                <span className="lgm-demo-feed-pill">
+                  <Avatar user={user} size={24} goldBadge={previewBadgeOn} />
+                  <span className="name-with-badge">
+                    {user?.firstName || displayName}
+                    <GoldBadgeMark show={previewBadgeOn} size={13} />
+                  </span>
+                  <em>vừa xong</em>
                 </span>
-                <small>{p.desc}</small>
-              </span>
-            </Tag>
-          );
-        })}
+                <span className="lgm-demo-chat-pill">
+                  <Icon name="chat" />
+                  <span className="name-with-badge">
+                    {user?.firstName || displayName}
+                    <GoldBadgeMark show={previewBadgeOn} size={13} />
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2: Interactive Full-Screen Camera Theme Preview */}
+          <div
+            className="lgm-pcard lgm-pcard-theme"
+            style={{ background: previewTheme.cardGrad }}
+          >
+            <ThemeSparkleField theme={previewTheme} mini />
+            <div className="lgm-pcard-head">
+              <b>Chủ đề: {previewTheme.name}</b>
+              <button
+                type="button"
+                className="lgm-mini-apply pressable"
+                onClick={applyThemeDirect}
+              >
+                {hasGold ? (settings.cameraTheme === previewTheme.id ? 'Đang dùng' : 'Áp dụng') : 'Mở khóa'}
+              </button>
+            </div>
+
+            <div className="lgm-cam-demo-body">
+              <div
+                className="lgm-mini-phone"
+                style={{
+                  background: previewTheme.shellGrad,
+                  borderColor: previewTheme.pillBorder,
+                }}
+              >
+                <div className="lgm-mp-top">
+                  <span className="lgm-mp-dot" style={{ background: previewTheme.pillBg, borderColor: previewTheme.pillBorder }} />
+                  <span className="lgm-mp-pill" style={{ background: previewTheme.pillBg, borderColor: previewTheme.pillBorder, color: previewTheme.pillText }}>
+                    Bạn bè
+                  </span>
+                  <span className="lgm-mp-dot" style={{ background: previewTheme.pillBg, borderColor: previewTheme.pillBorder }} />
+                </div>
+                <div className="lgm-mp-vf">
+                  <img src={samplePhoto} alt="" />
+                  <LiveThemeFrameOverlay theme={previewTheme} mini />
+                  <span className="lgm-mp-vfbtn tl" style={{ background: previewTheme.vfBtnBg, borderColor: previewTheme.vfBtnBorder }} />
+                  <span className="lgm-mp-vfbtn tr" style={{ background: previewTheme.vfBtnBg, borderColor: previewTheme.vfBtnBorder }} />
+                  <span className="lgm-mp-vfbtn bl" style={{ background: previewTheme.vfBtnBg, borderColor: previewTheme.vfBtnBorder }} />
+                  <span className="lgm-mp-vfbtn br" style={{ background: previewTheme.vfBtnBg, borderColor: previewTheme.vfBtnBorder }} />
+                </div>
+                <div className="lgm-mp-shutter-row">
+                  <span
+                    className="lgm-mp-shutter"
+                    style={{
+                      boxShadow: `inset 0 0 0 2.5px ${previewTheme.shutterRing}${previewTheme.shutterGlow ? `, ${previewTheme.shutterGlow}` : ''}`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="lgm-theme-swatches" role="radiogroup" aria-label="Chạm thử chủ đề máy ảnh">
+                {previewThemes.map((t) => {
+                  const on = t.id === previewTheme.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      className={`lgm-swatch-btn pressable ${on ? 'on' : ''}`}
+                      onClick={() => { vibrate(8); setPreviewThemeId(t.id); }}
+                    >
+                      <span className="lgm-swatch-dot" style={{ background: t.swatch }} />
+                      <span>{t.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Interactive iPhone Home Screen App Icons Mockup */}
+          <div className="lgm-pcard lgm-pcard-icons">
+            <div className="lgm-pcard-head">
+              <b>Biểu tượng ứng dụng</b>
+              <button
+                type="button"
+                className="lgm-mini-apply pressable"
+                onClick={applyIconDirect}
+              >
+                {hasGold ? (settings.appIcon === selectedIcon.id ? 'Đang dùng' : 'Áp dụng') : '36 mẫu'}
+              </button>
+            </div>
+
+            <div className="lgm-icons-demo-body">
+              {/* Mini iPhone Home Screen Mockup */}
+              <div className="lgm-iphone-home" aria-label="Xem trước trên Màn hình chính iPhone">
+                <div className="lgm-ih-status">
+                  <span>9:41</span>
+                  <span className="lgm-ih-island" />
+                  <span className="lgm-ih-bars"><i /><i /><i /></span>
+                </div>
+                <div className="lgm-ih-grid">
+                  <div className="lgm-ih-app is-locket">
+                    <img key={selectedIcon.id} src={selectedIcon.url} alt={selectedIcon.name} className="lgm-ih-locket-img" />
+                    <span>Locket</span>
+                  </div>
+                  <div className="lgm-ih-app">
+                    <span className="lgm-ih-fake fake-photos" />
+                    <span>Ảnh</span>
+                  </div>
+                  <div className="lgm-ih-app">
+                    <span className="lgm-ih-fake fake-music" />
+                    <span>Nhạc</span>
+                  </div>
+                  <div className="lgm-ih-app">
+                    <span className="lgm-ih-fake fake-msg" />
+                    <span>Tin nhắn</span>
+                  </div>
+                </div>
+                <div className="lgm-ih-dock">
+                  <i /><i /><i /><i />
+                </div>
+              </div>
+
+              {/* 6 Tappable Gold App Icons */}
+              <div className="lgm-icon-picker-mini">
+                <div className="lgm-ipm-grid" role="radiogroup" aria-label="Chọn thử biểu tượng ứng dụng">
+                  {previewIcons.map((ic) => {
+                    const on = ic.id === selectedIcon.id;
+                    return (
+                      <button
+                        key={ic.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={on}
+                        aria-label={ic.name}
+                        className={`lgm-ipm-btn pressable ${on ? 'on' : ''}`}
+                        onClick={() => { vibrate(8); setPreviewIconId(ic.id); }}
+                      >
+                        <img src={ic.url} alt="" />
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="lgm-ipm-caption">{selectedIcon.name}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="lgm-preview-dots" aria-hidden="true">
+          {PREVIEW_TABS.map((t, idx) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`lgm-pdot ${activeCard === idx ? 'on' : ''}`}
+              onClick={() => jumpToCard(idx)}
+              tabIndex={-1}
+            />
+          ))}
+        </div>
       </div>
 
+      {/* Official 8 Locket Gold Perks */}
+      <div className="lgm-perks-section">
+        <div className="lgm-perks-heading">8 đặc quyền chính thức của Locket Gold</div>
+        <div className="lgm-perks-list">
+          {OFFICIAL_GOLD_PERKS.map((p) => {
+            const interactive = !!p.action && hasGold;
+            const Tag = interactive ? 'button' : 'div';
+            return (
+              <Tag
+                key={p.kind}
+                type={interactive ? 'button' : undefined}
+                className={`lgm-perk-row ${interactive ? 'pressable clickable' : ''}`}
+                onClick={interactive ? () => handlePerkClick(p) : undefined}
+              >
+                <span className="lgm-perk-ic"><GoldPerkIcon kind={p.kind} /></span>
+                <span className="lgm-perk-copy">
+                  <b>{p.title}</b>
+                  <small>{p.desc}</small>
+                </span>
+                {interactive ? <span className="lgm-perk-chev"><Icon name="chevRight" /></span> : null}
+              </Tag>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Shimmering Metallic Gold Pill CTA */}
       <div className="lgm-footer">
         {hasGold ? (
           <button
             type="button"
-            className="lgm-cta pressable"
-            onClick={() => { onClose?.(); openFeedbackSheet('feature'); }}
+            className="lgm-cta lgm-shimmer-btn pressable"
+            onClick={() => { onClose?.(); openCameraThemeSheet(); }}
           >
-            Yêu cầu một tính năng
+            Tùy chỉnh Chủ đề &amp; Giao diện Gold
           </button>
         ) : (
           <button
             type="button"
-            className="lgm-cta pressable"
+            className="lgm-cta lgm-shimmer-btn pressable"
             onClick={() => { onClose?.(); openFeedbackSheet('gold_request'); }}
           >
-            Mở khóa Locket Gold VIP
+            Mở khóa Locket Gold ngay
           </button>
         )}
         <button type="button" className="lgm-manage-link pressable" onClick={manageSub}>
-          Quản lý Gói đăng ký
+          {hasGold ? 'Quản lý gói & Đề xuất tính năng' : 'Quản lý Gói đăng ký'}
         </button>
       </div>
     </div>
@@ -415,95 +805,67 @@ export function openAppIconSheet() {
   return ctl;
 }
 
-// Artistic fallback portrait data URI when a brand-new user has 0 moments yet
-const SAMPLE_PORTRAITS = [
-  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f6d365"/><stop offset="1" stop-color="#fda085"/></linearGradient></defs><rect width="240" height="240" fill="url(#g)"/><circle cx="120" cy="96" r="42" fill="#3b2621"/><path d="M56 240c8-52 40-78 64-78s56 26 64 78z" fill="#291b18"/><circle cx="182" cy="54" r="18" fill="rgba(255,255,255,0.35)"/></svg>'),
-  'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240"><defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#a18cd1"/><stop offset="1" stop-color="#fbc2eb"/></linearGradient></defs><rect width="240" height="240" fill="url(#g2)"/><circle cx="120" cy="98" r="40" fill="#2f2235"/><path d="M58 240c8-50 38-76 62-76s54 26 62 76z" fill="#231829"/></svg>'),
-];
-
 function ThemeViewfinderContent({ theme, photos, editionDate }) {
   const p0 = photos[0] || SAMPLE_PORTRAITS[0];
   const p1 = photos[1] || p0;
   const p2 = photos[2] || p0;
   const p3 = photos[3] || p1;
 
+  if (theme.frameStyle === 'gold_luxe') {
+    return (
+      <div className="ctp-print gold-luxe-print">
+        <span className="ctp-gold-double outer" aria-hidden="true" />
+        <span className="ctp-gold-double inner" aria-hidden="true" />
+        <span className="ctp-sticker gl-s1" aria-hidden="true"><FourPointStarSvg size={14} color="#FFF3B8" /></span>
+        <span className="ctp-sticker gl-s2" aria-hidden="true"><FourPointStarSvg size={11} color="#FFE484" /></span>
+        <span className="ctp-sticker gl-s3" aria-hidden="true"><FourPointStarSvg size={12} color="#FFF3B8" /></span>
+        <div className="ctp-gold-photo">
+          <img src={p0} alt="" />
+        </div>
+        <div className="ctp-gold-caption">
+          <i>✦ LOCKET GOLD ✦</i>
+          <small>{editionDate}</small>
+        </div>
+      </div>
+    );
+  }
+
   if (theme.frameStyle === 'berry') {
-    // Matches screenshot 1781: Cream 2x2 print + pink line camera + italic serif LOCKET EDITION + date + pink heart polaroid
     return (
       <div className="ctp-print berry-print">
-        <span className="ctp-sticker berry-cam" aria-hidden="true">
-          <svg viewBox="0 0 32 28" width="24" height="21" fill="none" stroke="#ff6ba9" strokeWidth="2">
-            <rect x="3" y="7" width="26" height="18" rx="4" fill="#fff0f6" />
-            <path d="M10 7l2-3.5h8L22 7" />
-            <circle cx="16" cy="16" r="4.5" />
-          </svg>
-        </span>
+        <span className="ctp-lace-inner berry" aria-hidden="true" />
+        <span className="ctp-sticker berry-s-tl" aria-hidden="true"><StrawberrySvg size={20} /></span>
+        <span className="ctp-sticker berry-s-tr" aria-hidden="true"><StrawberrySvg size={19} /></span>
         <div className="ctp-print-grid">
           <img src={p0} alt="" />
           <img src={p1} alt="" />
           <img src={p2} alt="" />
           <img src={p3} alt="" />
         </div>
-        <span className="ctp-sticker berry-spark" aria-hidden="true">✦</span>
+        <span className="ctp-sticker berry-s-bl" aria-hidden="true"><StrawberrySvg size={17} /></span>
+        <span className="ctp-sticker berry-s-br" aria-hidden="true"><StrawberrySvg size={17} /></span>
         <div className="ctp-berry-caption">
-          <i>LOCKET EDITION</i>
+          <i>LOCKET BERRY</i>
           <small>{editionDate}</small>
         </div>
-        <span className="ctp-sticker berry-polaroid" aria-hidden="true">
-          <svg viewBox="0 0 28 30" width="22" height="24">
-            <rect x="2" y="2" width="24" height="26" rx="3" fill="#fff" stroke="#f9a8d4" strokeWidth="1.5" />
-            <rect x="5" y="5" width="18" height="15" rx="1.5" fill="#fce7f3" />
-            <path d="M14 17c-3-2.5-5-4.3-5-6.4 0-1.6 1.2-2.7 2.7-2.7.9 0 1.7.4 2.3 1.1.6-.7 1.4-1.1 2.3-1.1 1.5 0 2.7 1.1 2.7 2.7 0 2.1-2 3.9-5 6.4z" fill="#ec4899" />
-          </svg>
-        </span>
       </div>
     );
   }
 
   if (theme.frameStyle === 'coquette') {
-    // Matches screenshot 1740: Cream 2x2 print + pink ribbon bow at top center + cute brown teddy bears + pink hearts
     return (
       <div className="ctp-print coquette-print">
-        <span className="ctp-sticker coq-bow" aria-hidden="true">
-          <svg viewBox="0 0 44 28" width="32" height="20" fill="none">
-            <path d="M22 13C15 5 5 6 6 13c1 6 10 5 16 0zm0 0c7-8 17-7 16 0-1 6-10 5-16 0z" fill="#f9a8d4" stroke="#db2777" strokeWidth="1.6" />
-            <path d="M20 14l-5 11M24 14l5 11" stroke="#db2777" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="22" cy="13" r="2.6" fill="#ec4899" />
-          </svg>
-        </span>
-        <span className="ctp-sticker coq-bear-tr" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="22" height="22">
-            <circle cx="7" cy="8" r="4" fill="#a16237" />
-            <circle cx="21" cy="8" r="4" fill="#a16237" />
-            <circle cx="14" cy="15" r="8.5" fill="#b87343" />
-            <ellipse cx="14" cy="17" rx="3.8" ry="2.8" fill="#f5deb3" />
-            <circle cx="11" cy="13.5" r="1.2" fill="#27160c" />
-            <circle cx="17" cy="13.5" r="1.2" fill="#27160c" />
-            <circle cx="14" cy="16" r="1.3" fill="#27160c" />
-          </svg>
-        </span>
+        <span className="ctp-lace-inner coq" aria-hidden="true" />
+        <span className="ctp-sticker coq-b-tl" aria-hidden="true"><PastelBowSvg size={22} /></span>
+        <span className="ctp-sticker coq-b-tr" aria-hidden="true"><PastelBowSvg size={22} /></span>
         <div className="ctp-print-grid">
           <img src={p0} alt="" />
           <img src={p1} alt="" />
           <img src={p2} alt="" />
           <img src={p3} alt="" />
         </div>
-        <span className="ctp-sticker coq-bear-bl" aria-hidden="true">
-          <svg viewBox="0 0 28 28" width="22" height="22">
-            <circle cx="7" cy="8" r="4" fill="#a16237" />
-            <circle cx="21" cy="8" r="4" fill="#a16237" />
-            <circle cx="14" cy="15" r="8.5" fill="#b87343" />
-            <ellipse cx="14" cy="17" rx="3.8" ry="2.8" fill="#f5deb3" />
-            <circle cx="11" cy="13.5" r="1.2" fill="#27160c" />
-            <circle cx="17" cy="13.5" r="1.2" fill="#27160c" />
-          </svg>
-        </span>
-        <span className="ctp-sticker coq-hearts" aria-hidden="true">
-          <svg viewBox="0 0 28 22" width="21" height="17">
-            <path d="M9 17c-4-3.2-7-5.7-7-8.8A3.8 3.8 0 0 1 5.8 4.4c1.3 0 2.4.6 3.2 1.6.8-1 1.9-1.6 3.2-1.6A3.8 3.8 0 0 1 16 8.2c0 3.1-3 5.6-7 8.8z" fill="#f472b6" />
-            <path d="M21 19c-2.6-2.1-4.5-3.7-4.5-5.7a2.5 2.5 0 0 1 2.5-2.5c.8 0 1.5.4 2 1 .5-.6 1.2-1 2-1a2.5 2.5 0 0 1 2.5 2.5c0 2-1.9 3.6-4.5 5.7z" fill="#fb7185" />
-          </svg>
-        </span>
+        <span className="ctp-sticker coq-b-bl" aria-hidden="true"><PastelBowSvg size={20} /></span>
+        <span className="ctp-sticker coq-b-br" aria-hidden="true"><PastelBowSvg size={20} /></span>
       </div>
     );
   }
@@ -539,7 +901,7 @@ function ThemeViewfinderContent({ theme, photos, editionDate }) {
     );
   }
 
-  // Classic / Sand / Olive / Sage (1723, 1800, 1817): Full-bleed rounded 1:1 user photo inside phone card
+  // Classic / Midnight / Matcha: Full-bleed rounded 1:1 user photo inside phone card
   return <img className="ctp-full-photo" src={p0} alt="" />;
 }
 
@@ -623,7 +985,7 @@ export function CameraThemeSheet({ onClose, setSheetStyle }) {
     <div className="cam-theme-sheet-v2">
       <div className="cts-head">
         <h2>Chủ đề máy ảnh</h2>
-        <p>Trang trí máy ảnh bằng cách chọn một chủ đề</p>
+        <p>Nhuộm màu toàn màn hình máy ảnh &amp; viền trang trí chuẩn Locket Gold</p>
       </div>
 
       <div
@@ -644,14 +1006,15 @@ export function CameraThemeSheet({ onClose, setSheetStyle }) {
               aria-selected={isFocused}
               aria-label={t.name}
               className={`cts-phone pressable ${isFocused ? 'focused' : ''}`}
-              style={{ background: t.cardGrad }}
+              style={{ background: t.cardGrad, borderColor: isFocused ? t.pillBorder : 'rgba(255,255,255,0.16)' }}
               onClick={() => focusCard(idx)}
             >
+              <ThemeSparkleField theme={t} mini />
               <div className="cts-dynamic-island" />
               <div className="cts-phone-top">
-                <span className="cts-circle" />
-                <span className="cts-friends-bar" />
-                <span className="cts-circle" />
+                <span className="cts-circle" style={{ background: t.pillBg, border: `1px solid ${t.pillBorder}` }} />
+                <span className="cts-friends-bar" style={{ background: t.pillBg, border: `1px solid ${t.pillBorder}` }} />
+                <span className="cts-circle" style={{ background: t.pillBg, border: `1px solid ${t.pillBorder}` }} />
               </div>
 
               <div className="cts-phone-vf">
@@ -659,14 +1022,14 @@ export function CameraThemeSheet({ onClose, setSheetStyle }) {
               </div>
 
               <div className="cts-phone-controls">
-                <span className="cts-side-dot" />
+                <span className="cts-side-dot" style={{ background: t.pillBg }} />
                 <span
                   className="cts-shutter-ring"
                   style={{
                     boxShadow: `inset 0 0 0 3.5px ${t.shutterRing}${t.shutterGlow ? `, ${t.shutterGlow}` : ''}`,
                   }}
                 />
-                <span className="cts-side-dot" />
+                <span className="cts-side-dot" style={{ background: t.pillBg }} />
               </div>
 
               {locked ? <span className="cts-lock-pill"><Icon name="lockFill" /> Gold</span> : null}
@@ -677,8 +1040,8 @@ export function CameraThemeSheet({ onClose, setSheetStyle }) {
 
       <div className="cts-footer">
         <div className="cts-theme-name">{focused.name}</div>
-        <button type="button" className="cts-save-btn pressable" onClick={handleSaveTheme}>
-          {isLocked ? 'Mở khóa Locket Gold' : 'Lưu'}
+        <button type="button" className="cts-save-btn lgm-shimmer-btn pressable" onClick={handleSaveTheme}>
+          {isLocked ? 'Mở khóa Locket Gold' : 'Lưu chủ đề'}
         </button>
       </div>
     </div>

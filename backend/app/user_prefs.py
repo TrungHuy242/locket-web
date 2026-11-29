@@ -26,7 +26,10 @@ log = logging.getLogger(__name__)
 
 _LOCK = threading.RLock()
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-VALID_THEMES = frozenset({"classic", "berry", "coquette", "sand", "olive", "sage", "film35", "polaroid"})
+VALID_THEMES = frozenset({
+    "classic", "gold_luxe", "berry", "coquette", "midnight", "matcha",
+    "sand", "olive", "sage", "film35", "polaroid",
+})
 
 DEFAULT_PREFS: dict = {
     "cameraTheme": "classic",

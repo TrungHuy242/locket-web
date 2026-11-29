@@ -34,6 +34,7 @@ import { CropSheet } from './camera/CropSheet.jsx';
 import { BoothOverlays, CaptionEditor, CreativeToolsSheet, PreviewLayers, RecipientsBar } from './camera/CameraOverlays.jsx';
 import { DoodleOverlay, drawStrokesOnCanvas } from './camera/DoodleOverlay.jsx';
 import { LiveLookOverlay, openLooksSheet } from './camera/LooksSheet.jsx';
+import { LiveThemeFrameOverlay, ThemeSparkleField } from './camera/ThemeFrameOverlay.jsx';
 import { openSchedulePickerSheet } from './profile/ExclusiveSheets.jsx';
 
 export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPosted, onOpenHistory }) {
@@ -86,6 +87,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
   const [dualBusy, setDualBusy] = useState(null); // null | { step, count }
   const [doodleOpen, setDoodleOpen] = useState(false);
   const [themeFrameOn, setThemeFrameOn] = useState(true);
+  useEffect(() => { setThemeFrameOn(true); }, [activeCamTheme.id]);
   const [filmId, setFilmId] = useState('none');
   const [toolsOpen, setToolsOpen] = useState(false);
   const [toolsThumb, setToolsThumb] = useState('');
@@ -1291,6 +1293,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
 
   return (
     <section className="page page-camera">
+      {!preview ? <ThemeSparkleField theme={activeCamTheme} /> : null}
       <div className="cam-title" data-when="preview">Gửi đến...
         <button type="button" className="icon-btn pressable" aria-label="Lưu vào máy" onClick={() => { saveToDevice(); ui.success('Đã lưu vào máy'); }}><Icon name="download" /></button>
       </div>
@@ -1318,6 +1321,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onPo
           autoPlay
           onPlaying={() => setRecoverNeeded(null)}
         />
+        {!preview ? <LiveThemeFrameOverlay theme={activeCamTheme} enabled={themeFrameOn} /> : null}
         {!preview && settings.filmDateStamp ? (
           <span className="vf-date-stamp" aria-hidden="true">{formatQuartzDate()}</span>
         ) : null}
