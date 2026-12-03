@@ -9,7 +9,7 @@ export const CLIP_S = MAX_RECORD_MS / 1000;       // longest clip (15s), recorde
 export const MAX_FILE_BYTES = 200 * 1024 * 1024;  // server upload limit for library videos
 export const BOOTH_SIZE = 1200;                   // photobooth shots are kept square at this size, cropped when composed
 export const BOOTH_KEY = 'locket.booth.v1';
-export const HOLD_MS = 360;
+export const HOLD_MS = 1500;
 export const RING = 2 * Math.PI * 42;
 export const SELF = '@self';                      // recipient choice: send to myself only
 

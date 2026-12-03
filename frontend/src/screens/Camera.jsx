@@ -105,6 +105,9 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   const [recoverNeeded, setRecoverNeeded] = useState(null); // null | { title, body }
   const [iosPermTip, setIosPermTip] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [micOn, setMicOn] = useState(false);           // strictly manual opt-in; never auto-enabled on record
+  const micOnRef = useRef(false);
+  micOnRef.current = micOn;
   const [preview, setPreview] = useState(null);        // { image, video?, mirrorVideo, imageUrl, videoUrl, clip? }
   const [trimStart, setTrimStart] = useState(0);       // library clips: where the 15-second window begins
   const [soundOn, setSoundOn] = useState(false);
@@ -1163,17 +1166,26 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     return () => { cancelled = true; clearInterval(id); };
   }, [active, preview, editor, activeLook]);
 
-  const toggleMicSetting = async () => {
-    const next = !settings.recordAudio;
+  const toggleMic = async () => {
+    const next = !micOnRef.current;
+    const activeMic = rec.current.mic;
     if (next) {
+      if (activeMic) {
+        activeMic.getAudioTracks().forEach((t) => { t.enabled = true; });
+        micOnRef.current = true;
+        setMicOn(true);
+        return;
+      }
       const ok = await cameraManager.requestMicPermissionOnce();
       if (!ok) {
         ui.warning('Trình duyệt chưa cấp quyền micro');
         return;
       }
+    } else if (activeMic) {
+      activeMic.getAudioTracks().forEach((t) => { t.enabled = false; });
     }
-    setSetting('recordAudio', next);
-    ui.info(next ? 'Đã bật ghi âm khi giữ quay video' : 'Đã tắt micro khi quay video', 1300);
+    micOnRef.current = next;
+    setMicOn(next);
   };
 
   // Real Gemini ("Nano Banana") AI Locket Looks transformation on live frame or current preview photo
@@ -1239,7 +1251,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   }, [activeLook, aiLooksEnabled, applyAiLook]);
 
   /* ------------------------------------------------ video */
-  const rec = useRef({ recorder: null, done: null, pressing: false, preparing: false, holdTimer: 0, rafId: 0, maxTimer: 0 });
+  const rec = useRef({ recorder: null, mic: null, done: null, pressing: false, preparing: false, holdTimer: 0, rafId: 0, maxTimer: 0 });
 
   const stopRecording = useCallback(async () => {
     const r = rec.current;
@@ -1255,7 +1267,10 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     if (ringRef.current) ringRef.current.style.strokeDashoffset = RING;
     if (recBorderPathRef.current) recBorderPathRef.current.style.strokeDashoffset = '100';
     const result = await pending;
-    if (result.ms < 700 || !result.video.size) { ui.warning('Giữ lâu hơn để quay video'); return; }
+    if (!result.video.size) {
+      if (result.image) enterPreview({ image: result.image });
+      return;
+    }
     enterPreview({ image: result.image, video: result.video, mirrorVideo: result.mirrorVideo, seconds: result.ms / 1000, audio: result.audio });
   }, [enterPreview]);
 
@@ -1279,8 +1294,9 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     paint();
     const still = await toBlob(canvas, 0.9);            // first frame: the moment's still image
     const out = useCanvasRec ? canvas.captureStream(30) : new MediaStream(c.stream.getVideoTracks());
+    // Never auto-enable microphone on record: only attach mic if user explicitly turned Mic ON
     let mic = null;
-    if (getSettings().recordAudio) {
+    if (micOnRef.current) {
       mic = await cameraManager.acquireMicStream();
       mic?.getAudioTracks().forEach((t) => out.addTrack(t));
     }
@@ -1309,6 +1325,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     }
     const r = rec.current;
     r.recorder = recorder;
+    r.mic = mic;
     // flash on + a camera with a torch (rear camera on phones): keep the light on while recording
     const torch = flashOn && c.caps.torch && c.track;
     if (torch) c.track.applyConstraints({ advanced: [{ torch: true }] }).catch(() => {});
@@ -1346,6 +1363,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         r.maxTimer = 0;
         if (recBorderPathRef.current) recBorderPathRef.current.style.strokeDashoffset = '100';
         if (torch) c.track?.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+        if (r.mic === mic) r.mic = null;
         cameraManager.releaseMicStream(mic);
         if (useCanvasRec) out.getTracks().forEach((t) => t.stop());   // never stop the camera's own track
         resolve({
@@ -1355,7 +1373,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         });
       };
     });
-    recorder.start(250);
+    recorder.start(100);
     setRecording(true);
     r.rafId = requestAnimationFrame(tickProgress);
     vibrate(18);
@@ -1917,13 +1935,13 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
             Top-Left: Mic · Top-Right: Zoom 1x/2x · Bottom-Left: Flash · Bottom-Right: Creative Tools ✨ */}
         <button
           type="button"
-          className={`vf-btn vf-tl mic ${settings.recordAudio ? 'on' : ''}`}
+          className={`vf-btn vf-tl mic ${micOn ? 'on' : ''}`}
           data-when="capture"
-          aria-label={settings.recordAudio ? 'Tắt micro' : 'Bật micro'}
+          aria-label={micOn ? 'Tắt micro' : 'Bật micro'}
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => { e.stopPropagation(); toggleMicSetting(); }}
+          onClick={(e) => { e.stopPropagation(); toggleMic(); }}
         >
-          <Icon name={settings.recordAudio ? 'mic' : 'micOff'} />
+          <Icon name={micOn ? 'mic' : 'micOff'} />
         </button>
 
         <button

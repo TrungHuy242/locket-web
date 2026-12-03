@@ -10,7 +10,6 @@ const DEFAULTS = {
   ghostView: false,
   notifications: true,
   browserAlerts: false,
-  recordAudio: false,
   theme: 'dark',
   goldBadge: true,
   appIcon: 'classic',

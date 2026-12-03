@@ -4,7 +4,6 @@ import { api } from '../api.js';
 import { Avatar, GoldBadgeMark, GoldCircularStamp } from '../components/Avatar.jsx';
 import { ago, vibrate } from '../lib/format.js';
 import { Icon } from '../lib/icons.jsx';
-import { cameraManager } from '../lib/cameraManager.js';
 import { openIosInstallGuide } from '../components/AppStatus.jsx';
 import { applyUpdate, checkForUpdate, isIOS, isIOSSafari, promptInstall, pwaStore } from '../lib/pwa.js';
 import { setSetting, useSettings } from '../lib/settings.js';
@@ -623,14 +622,7 @@ export function Settings({ view, onSignOut }) {
   const avatarInputRef = useRef(null);
   const [restoring, setRestoring] = useState(false);
 
-  const change = async (key, value) => {
-    if (key === 'recordAudio' && value) {
-      const ok = await cameraManager.requestMicPermissionOnce();
-      if (!ok) {
-        ui.warning('Trình duyệt chưa cho phép dùng micro');
-        return;
-      }
-    }
+  const change = (key, value) => {
     setSetting(key, value);
   };
 
@@ -858,7 +850,6 @@ export function Settings({ view, onSignOut }) {
         <div className="group ios-settings-group">
           <Appearance />
           <Toggle k="mirrorFront" title="Lật ảnh camera trước" sub="Lưu ảnh selfie đúng chiều gương" icon="camera" onChange={change} />
-          <Toggle k="recordAudio" title="Ghi âm khi quay video" sub="Thu âm thanh khi nhấn giữ quay" icon="mic" onChange={change} />
           <Toggle k="saveAfterSend" title="Tự lưu về máy sau khi gửi" icon="download" onChange={change} />
           <Toggle k="filmDateStamp" title="Dấu ngày kiểu máy ảnh cổ" sub="In dấu ngày màu cam neon (’26 11 29) khi chụp ảnh" icon="film" onChange={change} />
           <Toggle k="watermark" title="Hiện watermark Locket" sub="Chữ ký nhỏ trên khung chủ đề & Video Recap (đồng bộ theo tài khoản)" icon="sparkles" onChange={change} />
