@@ -111,25 +111,72 @@ class CameraManager {
     return true;
   }
 
+  _waitForFrames(videoEl, timeoutMs = 600) {
+    if (!videoEl) return Promise.resolve(false);
+    if (!videoEl.paused && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+      return Promise.resolve(true);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        videoEl.removeEventListener('playing', check);
+        videoEl.removeEventListener('loadeddata', check);
+        videoEl.removeEventListener('canplay', check);
+        resolve(ok);
+      };
+      const check = () => {
+        if (!videoEl.paused && videoEl.readyState >= 2 && videoEl.videoWidth > 0) done(true);
+      };
+      videoEl.addEventListener('playing', check);
+      videoEl.addEventListener('loadeddata', check);
+      videoEl.addEventListener('canplay', check);
+      if (typeof videoEl.requestVideoFrameCallback === 'function') {
+        try {
+          videoEl.requestVideoFrameCallback(() => done(videoEl.videoWidth > 0 && !videoEl.paused));
+        } catch { /* ignore */ }
+      }
+      const timer = setTimeout(() => {
+        done(!videoEl.paused && videoEl.readyState >= 2 && videoEl.videoWidth > 0);
+      }, timeoutMs);
+    });
+  }
+
   async ensurePlaying(owner, videoEl) {
-    if (!videoEl || this._owner !== owner || !this._stream || this._videoTrack?.readyState !== 'live') {
+    if (
+      !videoEl
+      || this._owner !== owner
+      || !this._stream
+      || !this._videoTrack
+      || this._videoTrack.readyState !== 'live'
+      || this._videoTrack.muted
+    ) {
       return { ok: false, reason: 'no-live-stream' };
     }
     this._videoEl = videoEl;
     try { this._videoTrack.enabled = true; } catch { /* ignore */ }
     videoEl.muted = true;
+    videoEl.defaultMuted = true;
     videoEl.playsInline = true;
     videoEl.setAttribute('playsinline', '');
     videoEl.setAttribute('webkit-playsinline', 'true');
-    if (videoEl.srcObject !== this._stream) {
+    // Re-bind srcObject when missing or stuck with 0 frames (WebKit compositor wake-up)
+    if (videoEl.srcObject !== this._stream || videoEl.readyState < 2 || !videoEl.videoWidth) {
+      try { videoEl.srcObject = null; } catch { /* ignore */ }
       videoEl.srcObject = this._stream;
     }
     try {
       await videoEl.play();
-      return { ok: true, stream: this._stream, track: this._videoTrack, caps: this._videoTrack.getCapabilities?.() || {} };
     } catch (err) {
       return { ok: false, autoplayBlocked: err?.name === 'NotAllowedError', error: err };
     }
+    const hasFrames = await this._waitForFrames(videoEl, 600);
+    if (!hasFrames || !this._videoTrack || this._videoTrack.readyState !== 'live' || this._videoTrack.muted) {
+      return { ok: false, reason: 'stalled' };
+    }
+    return { ok: true, stream: this._stream, track: this._videoTrack, caps: this._videoTrack.getCapabilities?.() || {} };
   }
 
   _detachTrackListeners() {

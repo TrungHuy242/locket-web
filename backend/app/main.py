@@ -236,6 +236,7 @@ async def http_error_handler(request: Request, exc: HTTPException):
 
 
 VAULT_COOKIE = f"{config.COOKIE_NAME}_vault"
+ICON_COOKIE = f"{config.COOKIE_NAME}_icon"
 MAX_SAVED_ACCOUNTS = 5
 
 
@@ -348,18 +349,29 @@ def _save_upload_temp(upload: UploadFile, limit: int, prefix: str = "locket-uplo
 
 
 def _clean_image(data: bytes, max_side: int = 1440, fmt: str = "JPEG") -> bytes:
-    """Decode, fix orientation, drop metadata (EXIF/GPS) and re-encode before anything is uploaded."""
+    """Decode, fix orientation, drop metadata (EXIF/GPS) and re-encode fast before upload."""
     try:
         img = Image.open(io.BytesIO(data))
+        # Fast-path: client already sent a clean square WebP <= max_side with no EXIF rotation
+        if (
+            fmt == "WEBP"
+            and img.format == "WEBP"
+            and img.width <= max_side
+            and img.height <= max_side
+            and not img.getexif()
+            and len(data) <= 600 * 1024
+        ):
+            return data
         img = ImageOps.exif_transpose(img).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=422, detail="Ảnh không hợp lệ.") from exc
-    img.thumbnail((max_side, max_side), Image.LANCZOS)
+    img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     out = io.BytesIO()
     if fmt == "WEBP":
-        img.save(out, "WEBP", quality=90, method=6)   # what Locket stores; encoded once, at a high quality
+        # method=2 is ~6x faster than method=6 on shared Render vCPUs with near-identical visual quality
+        img.save(out, "WEBP", quality=86, method=2)
     else:
-        img.save(out, "JPEG", quality=90)
+        img.save(out, "JPEG", quality=88)
     return out.getvalue()
 
 
@@ -771,10 +783,33 @@ class HideMomentBody(BaseModel):
 
 
 @app.get("/api/me/prefs")
-def get_my_prefs(p: Provider = Depends(current)):
+def get_my_prefs(request: Request, response: Response, p: Provider = Depends(current)):
     uid, _ = provider_identity(p)
     uid = uid or str((p.me() or {}).get("uid") or "")
-    return user_prefs.get_prefs(uid)
+    prefs = user_prefs.get_prefs(uid)
+    custom = user_prefs.get_custom_app_icon_info(uid)
+    if custom:
+        uh, icon_id = custom
+        prefs["appIconUrls"] = {
+            "uidHash": uh,
+            "iconId": icon_id,
+            "url180": f"/pwa-icon/{uh}/{icon_id}/180.png",
+            "url192": f"/pwa-icon/{uh}/{icon_id}/192.png",
+            "url512": f"/pwa-icon/{uh}/{icon_id}/512.png",
+            "manifestUrl": f"/manifest.webmanifest?v={icon_id}",
+        }
+        expected_cookie = f"{uh}:{icon_id}"
+        if request.cookies.get(ICON_COOKIE) != expected_cookie:
+            response.set_cookie(
+                ICON_COOKIE,
+                expected_cookie,
+                max_age=365 * 86400,
+                httponly=False,
+                samesite="lax",
+                secure=config.COOKIE_SECURE or request.url.scheme == "https",
+                path="/",
+            )
+    return prefs
 
 
 @app.put("/api/me/prefs")
@@ -782,6 +817,127 @@ def put_my_prefs(patch: dict, p: Provider = Depends(current)):
     uid, _ = provider_identity(p)
     uid = uid or str((p.me() or {}).get("uid") or "")
     return user_prefs.update_prefs(uid, patch)
+
+
+@app.post("/api/me/app-icon")
+def upload_custom_app_icon(
+    request: Request,
+    response: Response,
+    icon_id: str = Form("classic"),
+    image: Optional[UploadFile] = File(None),
+    p: Provider = Depends(current),
+):
+    """Save the user's chosen PWA Home Screen icon PNG on the server and set a cookie so
+    `/` (`apple-touch-icon`) and `/manifest.webmanifest` serve the real custom icon immediately."""
+    me_info = _enrich_me(p.me(), request, p)
+    uid, _ = provider_identity(p)
+    uid = uid or str(me_info.get("uid") or "")
+    has_gold = bool((me_info.get("gold") or {}).get("active"))
+    clean_id = (icon_id or "classic").strip() or "classic"
+    if clean_id != "classic" and not has_gold:
+        raise HTTPException(status_code=403, detail="Cần quyền Locket Gold để đổi biểu tượng ứng dụng.")
+    png_bytes = _read_upload(image, 2 * 1024 * 1024) if (image is not None and clean_id != "classic") else None
+    try:
+        info = user_prefs.save_custom_app_icon(uid, clean_id, png_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    secure_cookie = config.COOKIE_SECURE or request.url.scheme == "https"
+    if info.get("custom") and info.get("uidHash"):
+        response.set_cookie(
+            ICON_COOKIE,
+            f"{info['uidHash']}:{info['iconId']}",
+            max_age=365 * 86400,
+            httponly=False,
+            samesite="lax",
+            secure=secure_cookie,
+            path="/",
+        )
+    else:
+        response.delete_cookie(ICON_COOKIE, path="/")
+    return {"ok": True, **info}
+
+
+def _resolve_request_app_icon(request: Request) -> Optional[tuple[str, str]]:
+    """Resolve (uid_hash, icon_id) for dynamic PWA icon / manifest / apple-touch-icon injection."""
+    sid = request.cookies.get(config.COOKIE_NAME)
+    if sid:
+        prov = store.get(sid)
+        if prov is not None:
+            uid, _ = provider_identity(prov)
+            if not uid:
+                try:
+                    uid = str((prov.me() or {}).get("uid") or "")
+                except Exception:
+                    uid = ""
+            if uid:
+                info = user_prefs.get_custom_app_icon_info(uid)
+                if info:
+                    return info
+    raw_cookie = (request.cookies.get(ICON_COOKIE) or "").strip()
+    if ":" in raw_cookie:
+        uh, icon_id = raw_cookie.split(":", 1)
+        if user_prefs.has_custom_app_icon(uh, icon_id):
+            return uh, icon_id
+    return None
+
+
+@app.get("/pwa-icon/{uid_hash_str}/{icon_id}/{size}.png")
+def serve_pwa_custom_icon(uid_hash_str: str, icon_id: str, size: int):
+    """Public immutable PNG endpoint for iOS apple-touch-icon & Android WebAPK manifest icons."""
+    if size not in (180, 192, 512):
+        raise HTTPException(status_code=404, detail="Not found")
+    data = user_prefs.load_custom_app_icon(uid_hash_str, icon_id, size)
+    if data:
+        return Response(data, media_type="image/png", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+    fallback_name = "apple-touch-icon.png" if size == 180 else f"icon-{size}.png"
+    fallback_path = config.FRONTEND_DIR / "icons" / fallback_name
+    if fallback_path.is_file():
+        return FileResponse(fallback_path, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    raise HTTPException(status_code=404, detail="Icon not found")
+
+
+@app.get("/manifest.webmanifest")
+def serve_dynamic_manifest(request: Request):
+    """Serve PWA manifest dynamically patched with the user's chosen Home Screen icon."""
+    manifest_path = config.FRONTEND_DIR / "manifest.webmanifest"
+    if not manifest_path.is_file():
+        manifest_path = Path(__file__).resolve().parents[2] / "frontend" / "public" / "manifest.webmanifest"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception:
+        manifest = {
+            "id": "/",
+            "name": "Locket Web",
+            "short_name": "Locket",
+            "start_url": "/?source=pwa",
+            "scope": "/",
+            "display": "standalone",
+            "background_color": "#000000",
+            "theme_color": "#000000",
+            "icons": [
+                {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            ],
+        }
+    custom = _resolve_request_app_icon(request)
+    if custom:
+        uh, icon_id = custom
+        url192 = f"/pwa-icon/{uh}/{icon_id}/192.png"
+        url512 = f"/pwa-icon/{uh}/{icon_id}/512.png"
+        manifest["icons"] = [
+            {"src": url192, "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": url512, "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": url512, "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ]
+        if isinstance(manifest.get("shortcuts"), list):
+            for sc in manifest["shortcuts"]:
+                if isinstance(sc, dict):
+                    sc["icons"] = [{"src": url192, "sizes": "192x192", "type": "image/png"}]
+    return JSONResponse(
+        manifest,
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-store", "Vary": "Cookie"},
+    )
 
 
 @app.post("/api/me/hidden-moments")
@@ -1996,6 +2152,12 @@ async def sync_now(p: Provider = Depends(current)):
     return {"synced": bool(synced), "status": state_sync.status()}
 
 
+@app.api_route("/ping", methods=["GET", "HEAD"])
+def ping():
+    """Ultra-lightweight keep-alive probe for Render anti-sleep monitors (GitHub Actions / UptimeRobot / cron-job)."""
+    return Response("ok", media_type="text/plain", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True}
@@ -2004,7 +2166,35 @@ def health():
 app.include_router(admin_router)
 
 
+def _render_index_html(request: Request) -> Response:
+    index_path = config.FRONTEND_DIR / "index.html"
+    html = index_path.read_text(encoding="utf-8")
+    custom = _resolve_request_app_icon(request)
+    if custom:
+        uh, icon_id = custom
+        url180 = f"/pwa-icon/{uh}/{icon_id}/180.png"
+        url192 = f"/pwa-icon/{uh}/{icon_id}/192.png"
+        html = html.replace('href="/icons/apple-touch-icon.png"', f'href="{url180}"')
+        html = html.replace('href="/icons/favicon-32.png"', f'href="{url192}"')
+        html = html.replace('href="/manifest.webmanifest"', f'href="/manifest.webmanifest?v={icon_id}"')
+        html = html.replace('src="/icons/icon-192.png"', f'src="{url192}"')
+    return Response(
+        html,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "Vary": "Cookie"},
+    )
+
+
 if not config._flag("LOCKET_SKIP_FRONTEND", False):
     if not (config.FRONTEND_DIR / "index.html").exists():
         raise RuntimeError("Chưa build giao diện React. Chạy: cd frontend && npm install && npm run build")
+
+    @app.get("/", include_in_schema=False)
+    def serve_root_html(request: Request):
+        return _render_index_html(request)
+
+    @app.get("/index.html", include_in_schema=False)
+    def serve_index_html(request: Request):
+        return _render_index_html(request)
+
     app.mount("/", StaticFiles(directory=str(config.FRONTEND_DIR), html=True), name="frontend")

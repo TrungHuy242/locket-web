@@ -345,11 +345,13 @@ export function Notifications({ view }) {
                   );
                 })}
               </div>
-            ) : (
+            ) : rollcall.loaded ? (
               <div className="rollcall-empty-box">
                 <Icon name="camera" />
-                <span>{rollcall.loaded ? 'Chưa có bài Rollcall tuần nào từ bạn bè.' : 'Đang tải Rollcall từ Locket…'}</span>
+                <span>Chưa có bài Rollcall tuần nào từ bạn bè.</span>
               </div>
+            ) : (
+              <div className="feed-boot-shimmer" aria-hidden="true" style={{ height: 112, borderRadius: 20 }} />
             )}
           </section>
         ) : null}

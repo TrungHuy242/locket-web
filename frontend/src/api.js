@@ -167,6 +167,14 @@ export const api = {
     form.append('image', blob, 'avatar.jpg');
     return request('POST', '/api/me/avatar', form);
   },
+  setAppIcon: (iconId, pngBlob = null) => {
+    const form = new FormData();
+    form.append('icon_id', iconId || 'classic');
+    if (pngBlob && iconId && iconId !== 'classic') {
+      form.append('image', pngBlob, `${iconId}.png`);
+    }
+    return request('POST', '/api/me/app-icon', form);
+  },
   setNotifications: (enabled) => request('POST', '/api/me/notifications', { enabled }),
   submitFeedback: ({ category = 'suggestion', title = '', message = '', meta = null }) => request(
     'POST',

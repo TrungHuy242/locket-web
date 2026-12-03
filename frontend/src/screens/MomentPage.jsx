@@ -14,15 +14,33 @@ import {
   thumb,
 } from '../lib/format.js';
 
-// Remember once the user taps/interacts with the page so subsequent Feed videos play with sound automatically.
-let audioUnlockedByGesture = false;
+// Remember once the user performs a real click/tap (NOT scroll touchstart) so audio can unmute cleanly.
+let audioUnlockedByClick = false;
+let _hevcSupported = null;
+
+function supportsHevcPlayback() {
+  if (_hevcSupported !== null) return _hevcSupported;
+  if (typeof document === 'undefined') return true;
+  try {
+    const v = document.createElement('video');
+    _hevcSupported = Boolean(
+      v.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')
+      || v.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"')
+      || v.canPlayType('video/mp4; codecs="hvc1"'),
+    );
+  } catch {
+    _hevcSupported = false;
+  }
+  return _hevcSupported;
+}
 
 // Clean Feed video player:
-// - Auto-plays and loops continuously while active, stops immediately on unmount/swipe away.
-// - Zero overlay buttons, zero timers/seconds badges, zero progress bars, zero browser controls.
-// - iOS Safari autoplay policy: tries unmuted playback; if blocked, silently starts muted and
-//   automatically unmutes on the user's very first screen tap without showing any Play overlay.
-export function MomentVideo({ src, proxySrc, poster, onState }) {
+// - Always mounts with `muted`, `playsInline`, `webkit-playsinline`, `loop`, `controls={false}` so
+//   iOS Safari & Chrome Mobile autoplay immediately with ZERO native Play/Pause overlays and ZERO long-press delay.
+// - Supports `active={false}` pre-buffering for the adjacent next moment so swiping starts playback in 0ms.
+// - Instantly skips redundant proxy fallback on unsupported HEVC codecs (jumps straight to ?v=h264).
+// - Never pauses on tap; real click/tap softly unmutes audio once per iOS Safari policy.
+export function MomentVideo({ src, proxySrc, poster, active = true, onState }) {
   const ref = useRef(null);
   const direct = src || proxySrc;
   const proxy = proxySrc || src;
@@ -30,69 +48,115 @@ export function MomentVideo({ src, proxySrc, poster, onState }) {
   const [failed, setFailed] = useState(false);
   const [shown, setShown] = useState(false);
 
-  const source = stage === 0 ? direct : stage === 1 ? proxy : `${proxy}${proxy.includes('?') ? '&' : '?'}v=h264`;
+  const source = stage === 0
+    ? direct
+    : stage === 1
+      ? proxy
+      : `${proxy}${proxy.includes('?') ? '&' : '?'}v=h264`;
 
-  const fail = () => {
+  const advanceStage = (jumpToH264 = false) => {
     setShown(false);
     setStage((prev) => {
+      if (jumpToH264 && prev < 2) return 2;
       if (prev < 2) return prev + 1;
       setFailed(true);
       return prev;
     });
   };
 
+  // Ensure DOM attributes required by iOS WebKit are set synchronously on mount/source change
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.defaultMuted = true;
+    v.muted = !audioUnlockedByClick;
+    v.playsInline = true;
+    v.controls = false;
+    v.setAttribute('playsinline', '');
+    v.setAttribute('webkit-playsinline', 'true');
+    v.setAttribute('x5-playsinline', 'true');
+    v.setAttribute('muted', '');
+    v.removeAttribute('controls');
+  }, [source]);
+
   useEffect(() => {
     const v = ref.current;
     if (!v) return undefined;
     let alive = true;
 
+    if (!active) {
+      // Pre-buffer mode (adjacent next moment): stay muted & paused at first frame until swiped into view
+      v.muted = true;
+      try { v.pause(); } catch { /* ignore */ }
+      return undefined;
+    }
+
+    const playMutedSafe = () => {
+      if (!alive || !v.isConnected) return;
+      v.defaultMuted = true;
+      v.muted = true;
+      v.play().catch(() => {});
+    };
+
     const tryPlay = async () => {
       if (!alive || !v.isConnected) return;
-      // Attempt sound-on playback first if unlocked (or optimistically); fall back to muted autoplay cleanly
-      v.muted = !audioUnlockedByGesture;
+      // Start muted on mobile unless explicitly unlocked by a real click; guarantees 0ms autoplay on iOS/Android
+      v.muted = !audioUnlockedByClick;
       try {
         await v.play();
-        if (!v.muted) audioUnlockedByGesture = true;
+        if (!v.muted) audioUnlockedByClick = true;
       } catch {
-        if (!alive || !v.isConnected) return;
-        v.muted = true;
-        v.play().catch(() => {});
+        playMutedSafe();
       }
     };
 
     tryPlay();
 
-    // First user tap anywhere on screen unmutes the currently looping video seamlessly (iOS Safari policy)
+    // Only real clicks/taps (never scroll touchstart!) unlock audio so swiping never breaks iOS autoplay
     const unlockAudio = () => {
-      audioUnlockedByGesture = true;
+      audioUnlockedByClick = true;
       if (!alive || !v.isConnected) return;
+      if (v.paused) {
+        v.muted = false;
+        v.play().catch(() => playMutedSafe());
+        return;
+      }
       if (v.muted) {
         v.muted = false;
-        v.play().catch(() => {
-          v.muted = true;
-          v.play().catch(() => {});
-        });
+        if (v.paused) v.play().catch(() => playMutedSafe());
       }
     };
 
-    window.addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
-    window.addEventListener('touchstart', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('click', unlockAudio, { capture: true, passive: true });
     window.addEventListener('keydown', unlockAudio, { capture: true, passive: true });
 
-    const watchdog = setTimeout(() => { if (alive && v.isConnected && v.readyState < 2) fail(); }, stage === 2 ? 25000 : 5000);
+    // Tight fallback watchdog: don't leave users staring at a still frame for 5-10s
+    const watchdogMs = stage === 2 ? 18000 : (supportsHevcPlayback() ? 2800 : 2200);
+    const watchdog = setTimeout(() => {
+      if (alive && v.isConnected && v.readyState < 2) {
+        advanceStage(!supportsHevcPlayback());
+      }
+    }, watchdogMs);
+
     return () => {
       alive = false;
       clearTimeout(watchdog);
-      window.removeEventListener('pointerdown', unlockAudio, { capture: true });
-      window.removeEventListener('touchstart', unlockAudio, { capture: true });
+      window.removeEventListener('click', unlockAudio, { capture: true });
       window.removeEventListener('keydown', unlockAudio, { capture: true });
-      try {
-        v.pause();
-        v.removeAttribute('src');
-        v.load();
-      } catch { /* ignore */ }
+      try { v.pause(); } catch { /* ignore */ }
     };
-  }, [source, stage]);
+  }, [source, stage, active]);
+
+  // Release media buffers completely on unmount
+  useEffect(() => () => {
+    const v = ref.current;
+    if (!v) return;
+    try {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } catch { /* ignore */ }
+  }, []);
 
   useEffect(() => { onState?.({ failed, shown }); }, [failed, shown, onState]);
 
@@ -102,32 +166,45 @@ export function MomentVideo({ src, proxySrc, poster, onState }) {
       ref={ref}
       src={source}
       poster={poster}
-      autoPlay
+      autoPlay={active}
+      muted
       loop
       playsInline
       preload="auto"
       controls={false}
       disablePictureInPicture
-      style={{ opacity: shown ? 1 : 0 }}
-      onError={fail}
-      onLoadedMetadata={(e) => { if (!e.currentTarget.videoWidth) fail(); }}
+      disableRemotePlayback
+      style={{ opacity: active && shown ? 1 : 0 }}
+      onError={() => advanceStage(stage === 0 && !supportsHevcPlayback())}
+      onLoadedMetadata={(e) => {
+        if (!e.currentTarget.videoWidth) advanceStage(true);
+      }}
+      onCanPlay={(e) => {
+        if (active && e.currentTarget.paused) {
+          e.currentTarget.muted = !audioUnlockedByClick;
+          e.currentTarget.play().catch(() => {
+            e.currentTarget.muted = true;
+            e.currentTarget.play().catch(() => {});
+          });
+        }
+      }}
       onPlaying={() => setShown(true)}
     />
   );
 }
 
-export const MomentPage = memo(function MomentPage({ moment: m, active, playingMusic, onMusic, onComments, onQuickReact }) {
+export const MomentPage = memo(function MomentPage({ moment: m, active, preload = false, playingMusic, onMusic, onComments, onQuickReact }) {
   const tapRef = useRef(0);
   const [heartPop, setHeartPop] = useState(0);
 
   const directSrc = directImageUrl(m);
   const lqipSrc = thumb(m.image, 360);
-  const ambientSrc = thumb(m.image, 128);
   const directVid = m.video ? directVideoUrl(m) : null;
 
   // Stage 0: direct CDN URL (fast <200ms) -> Stage 1: /api/thumb 360px fallback -> Stage 2: /api/media proxy fallback
   const [fallbackStage, setFallbackStage] = useState(0);
   const hdSrc = fallbackStage === 0 ? (directSrc || m.image) : fallbackStage === 1 ? (lqipSrc || m.image) : m.image;
+  const ambientSrc = hdLoadedSrc(hdSrc, lqipSrc);
   const preDecoded = isImageDecoded(hdSrc);
   const [hdLoaded, setHdLoaded] = useState(preDecoded);
 
@@ -180,7 +257,9 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
           onLoad={onHdLoad}
           onError={onHdError}
         />
-        {m.video && active ? <MomentVideo src={directVid} proxySrc={m.video} poster={hdLoaded ? hdSrc : lqipSrc} /> : null}
+        {m.video && (active || preload) ? (
+          <MomentVideo src={directVid} proxySrc={m.video} poster={hdLoaded ? hdSrc : lqipSrc} active={active} />
+        ) : null}
         <CaptionPill overlay={m.overlay} playing={playingMusic} onPlay={(url, ov) => onMusic(m.id, url, ov)} />
         {!m.mine ? <MyReactions list={m.myReactions} /> : null}
         {heartPop ? <span key={heartPop} className="dbl-heart" aria-hidden="true">💛</span> : null}
@@ -201,3 +280,7 @@ export const MomentPage = memo(function MomentPage({ moment: m, active, playingM
     </section>
   );
 });
+
+function hdLoadedSrc(hd, lqip) {
+  return isImageDecoded(hd) ? hd : (lqip || hd);
+}

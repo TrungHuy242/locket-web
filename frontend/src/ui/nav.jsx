@@ -12,7 +12,12 @@ const OUT_MS = 480;
 const SHEET_VIEWS = new Set(['profile', 'settings', 'friends', 'notifications']);
 
 function removeLater(id) {
-  setTimeout(() => navStore.set((s) => ({ stack: s.stack.filter((v) => v.id !== id) })), OUT_MS);
+  setTimeout(() => {
+    navStore.set((s) => ({ stack: s.stack.filter((v) => v.id !== id) }));
+    if (typeof window !== 'undefined' && !navStore.get().stack.some((v) => !v.closing)) {
+      window.dispatchEvent(new Event('locket:nav-home'));
+    }
+  }, OUT_MS);
 }
 
 export const nav = {

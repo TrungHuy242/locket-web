@@ -144,7 +144,7 @@ function CommentRow({ c, moment, onUnsend, onReact }) {
         <div className="comment-head">
           <b className="name-with-badge">{c.mine ? 'Bạn' : c.user.name}<GoldBadgeMark user={c.user} size={14} /></b>
           {moment.mine && c.mine ? <span className="to">→ {c.peer.firstName || c.peer.name}</span> : null}
-          <small title={fullDate(c.createdAt)}>{c.pending ? 'Đang gửi…' : ago(c.createdAt)}</small>
+          <small title={fullDate(c.createdAt)}>{c.pending ? 'vừa xong' : ago(c.createdAt)}</small>
         </div>
         <button type="button" className="comment-text" onClick={click}>{c.text}</button>
         {c.reactions?.length ? (

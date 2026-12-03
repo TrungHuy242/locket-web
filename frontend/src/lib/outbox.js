@@ -154,9 +154,14 @@ export const outboxStore = createStore({
 
 const inflightIds = new Set();
 let postedHandler = () => {};
+let errorHandler = () => {};
 
 export function registerOutboxPostedHandler(fn) {
   postedHandler = typeof fn === 'function' ? fn : () => {};
+}
+
+export function registerOutboxErrorHandler(fn) {
+  errorHandler = typeof fn === 'function' ? fn : () => {};
 }
 
 function makeTempMoment(id, user, previewUrl, payload, status, createdAt) {
@@ -249,11 +254,10 @@ export async function sendOutboxItem(id) {
         error: 'Mất kết nối · Đã lưu, sẽ tự gửi khi có mạng',
       });
     } else {
-      updateItem(id, {
-        status: 'failed',
-        progress: 0,
-        error: err?.message || 'Không gửi được khoảnh khắc',
-      });
+      const msg = err?.message || 'Không gửi được khoảnh khắc';
+      await idbDelete(STORE_OUTBOX, id);
+      removeItem(id);
+      errorHandler(msg, id);
     }
     return false;
   } finally {

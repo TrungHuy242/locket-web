@@ -79,6 +79,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   const aiLooksEnabled = useSiteConfig((s) => !!s.aiLooksEnabled);
   const settings = useSettings();
   const hasGold = !!(user?.isGold || user?.gold?.active || user?.badge === 'locket_gold' || isAdmin);
+  const showGoldBadge = hasGold && (user?.gold?.badgeVisible !== undefined ? Boolean(user.gold.badgeVisible) : settings.goldBadge !== false);
   const activeCamTheme = getCameraTheme(settings.cameraTheme, hasGold);
 
   const vfRef = useRef(null);
@@ -106,7 +107,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   const [preview, setPreview] = useState(null);        // { image, video?, mirrorVideo, imageUrl, videoUrl, clip? }
   const [trimStart, setTrimStart] = useState(0);       // library clips: where the 15-second window begins
   const [soundOn, setSoundOn] = useState(false);
-  const [loadingFile, setLoadingFile] = useState(false);
   const clipRef = useRef(null);                        // detached <video> of the library clip
   const [preset, setPreset] = useState(null);
   const [previewMusicPlaying, setPreviewMusicPlaying] = useState(false);
@@ -114,8 +114,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   const [aiCapBusy, setAiCapBusy] = useState(false);
   const [aiCaptions, setAiCaptions] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
-  const [sending, setSending] = useState('idle');      // idle | sending | done
-  const [progress, setProgress] = useState(null);      // upload fraction 0..1, then 'processing'
+  const sendingLockRef = useRef(false);
   const [spin, setSpin] = useState(0);
   const [draggingFile, setDraggingFile] = useState(false);
   // Dual Camera PiP & Doodle Brush & Themed Frame & Creative Tools Bottom Sheet
@@ -180,6 +179,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   /* ------------------------------------------------ stream (via singleton cameraManager) */
   const muteTimerRef = useRef(0);
   const stallTimerRef = useRef(0);
+  const autoRetryRef = useRef(0);
+  const startRef = useRef(null);
 
   const stop = useCallback(() => {
     clearTimeout(muteTimerRef.current);
@@ -188,10 +189,42 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     c.stream = null;
     c.track = null;
     c.caps = {};
+    setSwitching(false);
     cameraManager.release('camera');
     if (videoRef.current && cameraManager.getOwner() !== 'qr-scanner') {
       videoRef.current.srcObject = null;
     }
+  }, []);
+
+  const armHealthWatchdog = useCallback(({ fromUserGesture = false, forceRestart = false } = {}) => {
+    clearTimeout(stallTimerRef.current);
+    const startTime = videoRef.current?.currentTime || 0;
+    stallTimerRef.current = setTimeout(async () => {
+      if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
+      const vid = videoRef.current;
+      const advancing = !!(vid && (vid.currentTime > startTime || (vid.videoWidth > 0 && vid.readyState >= 3 && !vid.paused)));
+      if (cameraManager.isHealthy('camera', vid) && advancing) {
+        autoRetryRef.current = 0;
+        setSwitching(false);
+        return;
+      }
+      const resumed = await cameraManager.ensurePlaying('camera', vid);
+      if (resumed.ok && vid?.videoWidth) {
+        autoRetryRef.current = 0;
+        setSwitching(false);
+        return;
+      }
+      if (autoRetryRef.current < 2 && (!fromUserGesture || !forceRestart)) {
+        autoRetryRef.current += 1;
+        startRef.current?.({ forceRestart: true, fromUserGesture: false });
+      } else {
+        setSwitching(false);
+        setRecoverNeeded({
+          title: 'Khung ngắm camera chưa lên hình',
+          body: 'Phần cứng camera trên thiết bị vừa bận hoặc bị tạm dừng. Chạm bên dưới để bật lại ngay.',
+        });
+      }
+    }, 1700);
   }, []);
 
   const applyZoom = useCallback((z) => {
@@ -314,7 +347,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     const c = cam.current;
     clearTimeout(muteTimerRef.current);
     clearTimeout(stallTimerRef.current);
-    if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return undefined;
+    if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) {
+      setSwitching(false);
+      return undefined;
+    }
+    if (fromUserGesture) autoRetryRef.current = 0;
 
     setMessage(null);
     setRecoverNeeded(null);
@@ -327,8 +364,12 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         height: 1080,
         forceRestart,
       });
-      if (!res || res.aborted) return undefined;
+      if (!res || res.aborted) {
+        setSwitching(false);
+        return undefined;
+      }
       if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) {
+        setSwitching(false);
         cameraManager.release('camera');
         return undefined;
       }
@@ -350,22 +391,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         return undefined;
       }
 
-      // Black-screen watchdog: try soft resume first; only hard-restart if track truly died
-      stallTimerRef.current = setTimeout(async () => {
-        if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
-        const vid = videoRef.current;
-        if (cameraManager.isHealthy('camera', vid)) return;
-        const resumed = await cameraManager.ensurePlaying('camera', vid);
-        if (resumed.ok && vid?.videoWidth) return;
-        if (!fromUserGesture && !forceRestart) {
-          start({ forceRestart: true, fromUserGesture: false });
-        } else {
-          setRecoverNeeded({
-            title: 'Khung ngắm camera chưa lên hình',
-            body: 'Phần cứng camera trên thiết bị vừa bận hoặc bị tạm dừng. Chạm bên dưới để bật lại ngay.',
-          });
-        }
-      }, 3200);
+      // Real frame-liveness watchdog: auto-recovers black/frozen frames within 1.7s
+      armHealthWatchdog({ fromUserGesture, forceRestart });
     } catch (err) {
       c.stream = null;
       c.track = null;
@@ -385,7 +412,8 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
       }
     }
     return undefined;
-  }, [applyZoom]);
+  }, [applyZoom, armHealthWatchdog]);
+  startRef.current = start;
 
   const ensureCameraReady = useCallback(async ({ forceRestart = false } = {}) => {
     if (!activeRef.current || previewRef.current || editorRef.current || document.hidden) return;
@@ -395,43 +423,54 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
 
     const vid = videoRef.current;
     if (!forceRestart && cameraManager.isHealthy('camera', vid)) {
+      setSwitching(false);
       setRecoverNeeded(null);
       return;
     }
 
-    // If our stream is still live (paused while viewing Preview/Feed/sheet), resume instantly WITHOUT calling getUserMedia()!
-    if (!forceRestart && owner === 'camera' && cameraManager.getTrack('camera')?.readyState === 'live') {
+    // If our stream is still live & unmuted, try soft resume and verify actual frames render
+    const curTrack = cameraManager.getTrack('camera');
+    if (!forceRestart && owner === 'camera' && curTrack?.readyState === 'live' && !curTrack.muted) {
       const resumed = await cameraManager.ensurePlaying('camera', vid);
       if (resumed.ok) {
         cam.current.stream = resumed.stream;
         cam.current.track = resumed.track;
         cam.current.caps = resumed.caps || cam.current.caps;
+        setSwitching(false);
         setRecoverNeeded(null);
+        armHealthWatchdog({ fromUserGesture: false, forceRestart: false });
         return;
       }
       if (resumed.autoplayBlocked) {
+        setSwitching(false);
         setRecoverNeeded({
           title: 'Trình duyệt đang tạm dừng camera',
           body: 'Chạm nút bên dưới để tiếp tục khung ngắm mà không cần xin quyền lại.',
         });
         return;
       }
+      // Soft resume stalled or yielded 0 frames -> immediately hard-restart cleanly!
+      await start({ forceRestart: true });
+      return;
     }
     await start({ forceRestart });
-  }, [start]);
+  }, [start, armHealthWatchdog]);
 
-  // Soft-pause camera immediately when leaving (Preview/Feed/Photobooth) and keep stream alive for 45s
-  // so returning to Camera NEVER re-calls getUserMedia() or re-prompts on iOS Safari!
+  // Soft-pause camera when leaving and release hardware after 12s (or 25s while in preview) so OS never locks the track muted
   useEffect(() => {
     const c = cam.current;
     clearTimeout(c.stopTimer);
     if (active && !preview && !editor) {
+      autoRetryRef.current = 0;
+      setSwitching(false);
       ensureCameraReady();
     } else {
+      setSwitching(false);
       cameraManager.pause('camera');
+      const graceMs = preview ? 25000 : 12000;
       c.stopTimer = setTimeout(() => {
         if (!activeRef.current || previewRef.current || editorRef.current) stop();
-      }, 45000);
+      }, graceMs);
     }
   }, [active, preview, editor, ensureCameraReady, stop]);
 
@@ -461,6 +500,12 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     };
     const onOverlayClosed = () => {
       if (!document.hidden) setTimeout(() => ensureCameraReady(), 220);
+    };
+    const onNavHome = () => {
+      if (!document.hidden && activeRef.current && !previewRef.current && !editorRef.current) {
+        setSwitching(false);
+        ensureCameraReady();
+      }
     };
 
     const unsubCam = cameraManager.subscribe((evt) => {
@@ -493,6 +538,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('focus', onFocus);
     window.addEventListener('locket:overlay-closed', onOverlayClosed);
+    window.addEventListener('locket:nav-home', onNavHome);
     return () => {
       unsubCam();
       clearTimeout(hiddenTimer);
@@ -503,12 +549,21 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
       window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('locket:overlay-closed', onOverlayClosed);
+      window.removeEventListener('locket:nav-home', onNavHome);
       stop();
     };
   }, [ensureCameraReady, stop]);
 
   const flip = useCallback(async () => {
     setSpin((n) => n + 1);
+    const vid = videoRef.current;
+    // If camera is currently black/stalled, tapping flip recovers it immediately instead of blocking
+    if (!cameraManager.isHealthy('camera', vid)) {
+      autoRetryRef.current = 0;
+      setSwitching(false);
+      await start({ forceRestart: true, fromUserGesture: true });
+      return;
+    }
     try {
       const cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
       if (cams.length < 2) { ui.warning('Thiết bị này chỉ có một camera'); return; }
@@ -521,7 +576,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     exposureRef.current = 0;
     setFocusBox(null);
     setSwitching(true);
-    await start({ forceRestart: true, fromUserGesture: true });
+    try {
+      await start({ forceRestart: true, fromUserGesture: true });
+    } finally {
+      setSwitching(false);
+    }
   }, [start]);
 
   const digitalZoom = () => (cam.current.caps.zoom ? 1 : zoomRef.current);
@@ -595,7 +654,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     setSoundOn(false);
     setPreset(null);
     setSelected(new Set());
-    setSending('idle');
+    sendingLockRef.current = false;
     setDoodleOpen(false);
     setPreviewStickers([]);
     setAiCaptions([]);
@@ -1351,6 +1410,14 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     const now = performance.now();
     // Ignore pointer up right after a 2-finger pinch gesture
     if (pinchStateRef.current.active || now - pinchStateRef.current.endedAt < 280) return;
+    // Single tap on a black/stalled viewfinder immediately wakes the camera up
+    const liveVid = videoRef.current;
+    if (!message && !cameraManager.isHealthy('camera', liveVid)) {
+      autoRetryRef.current = 0;
+      setSwitching(false);
+      start({ forceRestart: true, fromUserGesture: true });
+      return;
+    }
     const prev = lastTap.current;
     if (now - prev.t < 290 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 48) {
       lastTap.current = { t: 0, x: 0, y: 0 };
@@ -1380,19 +1447,14 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   /* ------------------------------------------------ gallery, crop, paste & drop */
   const onVideoFile = useCallback(async (file) => {
     if (file.size > MAX_FILE_BYTES) { ui.warning('Video quá lớn (tối đa 200 MB)'); return; }
-    setLoadingFile(true);
-    try {
-      let clip = null;
-      try { clip = await openClip(file); } catch { /* the server can still read it */ }
-      const duration = clip && Number.isFinite(clip.duration) ? clip.duration : 0;
-      if (clip && duration && duration < 0.5) { ui.warning('Video quá ngắn'); URL.revokeObjectURL(clip.url); return; }
-      const still = clip ? await stillAt(clip.v, 0) : null;
-      clipRef.current = clip;
-      enterPreview({ image: still, video: file, library: true, duration, decodable: !!still, audio: true,
-        seconds: duration ? Math.min(duration, CLIP_S) : CLIP_S });
-    } finally {
-      setLoadingFile(false);
-    }
+    let clip = null;
+    try { clip = await openClip(file); } catch { /* the server can still read it */ }
+    const duration = clip && Number.isFinite(clip.duration) ? clip.duration : 0;
+    if (clip && duration && duration < 0.5) { ui.warning('Video quá ngắn'); URL.revokeObjectURL(clip.url); return; }
+    const still = clip ? await stillAt(clip.v, 0) : null;
+    clipRef.current = clip;
+    enterPreview({ image: still, video: file, library: true, duration, decodable: !!still, audio: true,
+      seconds: duration ? Math.min(duration, CLIP_S) : CLIP_S });
   }, [enterPreview]);
 
   const openPickedFile = useCallback(async (file) => {
@@ -1448,18 +1510,18 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
     });
   };
 
-  const bakeFinalPhoto = useCallback(async () => {
-    if (!preview) return null;
-    if (preview.video || !previewStickers.length) return preview.image;
-    const base = preview.rawCanvas || preview.cleanCanvas;
+  const bakeFinalPhoto = useCallback(async (targetPreview = preview, stickers = previewStickers) => {
+    if (!targetPreview) return null;
+    if (targetPreview.video || !stickers.length) return targetPreview.image;
+    const base = targetPreview.rawCanvas || targetPreview.cleanCanvas;
     let out;
     if (base) {
       out = document.createElement('canvas');
       out.width = base.width || PHOTO_SIZE;
       out.height = base.height || PHOTO_SIZE;
       out.getContext('2d').drawImage(base, 0, 0, out.width, out.height);
-    } else if (preview.image) {
-      const bmp = await createImageBitmap(preview.image);
+    } else if (targetPreview.image) {
+      const bmp = await createImageBitmap(targetPreview.image);
       try {
         out = document.createElement('canvas');
         out.width = bmp.width || PHOTO_SIZE;
@@ -1469,67 +1531,82 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         bmp.close?.();
       }
     }
-    if (!out) return preview.image;
-    drawPreviewStickersOnCanvas(out.getContext('2d'), out.width, previewStickers);
-    return (await toBlob(out)) || preview.image;
+    if (!out) return targetPreview.image;
+    drawPreviewStickersOnCanvas(out.getContext('2d'), out.width, stickers);
+    return (await toBlob(out)) || targetPreview.image;
   }, [preview, previewStickers]);
 
   const saveToDevice = async () => {
     if (!preview) return;
     const blob = preview.video || (await bakeFinalPhoto());
     if (!blob) return;
-    downloadBlob(blob, `locket-${Date.now()}.${preview.video ? (blob.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg'}`);
+    downloadBlob(blob, `locket-${Date.now()}.${preview.video ? (blob.type.includes('mp4') ? 'mp4' : 'webm') : 'webp'}`);
   };
 
-  const send = async () => {
-    if (!preview || sending !== 'idle') return;
+  const send = () => {
+    if (!preview || sendingLockRef.current) return;
+    sendingLockRef.current = true;
     stopPreviewMusic();
-    setSending('sending');
+
+    // Snapshot all payload inputs synchronously BEFORE closing preview at 0ms
     const curPreview = preview;
+    const curStickers = previewStickers.slice();
     const curTrimStart = trimStart;
     const curPreset = preset;
     const curSelected = new Set(selected);
+    const curUser = user;
+    const shouldSave = !!getSettings().saveAfterSend;
+    const detachedClip = (curPreview.library && curTrimStart > 0 && curPreview.decodable) ? clipRef.current : null;
+    if (detachedClip) clipRef.current = null;
+
     let caption = (captionRef.current?.textContent || '').trim();
     if (!caption && curPreset?.type === 'time') caption = curPreset.text || clock(Date.now());
     else if (!caption && curPreset?.text && ['music', 'review', 'location', 'weather', 'streak', 'star_sign', 'locket_count', 'battery', 'distance', 'custom'].includes(curPreset.type)) caption = curPreset.text;
 
-    try {
-      let image = curPreview.video ? curPreview.image : (await bakeFinalPhoto());
-      if (curPreview.library && curTrimStart > 0 && clipRef.current && curPreview.decodable) {
-        const extracted = await stillAt(clipRef.current.v, curTrimStart);
-        if (extracted) image = extracted;
-      }
-      if (getSettings().saveAfterSend) {
-        const blobToSave = curPreview.video || image;
-        if (blobToSave) {
-          downloadBlob(blobToSave, `locket-${Date.now()}.${curPreview.video ? (blobToSave.type.includes('mp4') ? 'mp4' : 'webm') : 'jpg'}`);
-        }
-      }
-      if (curPreview.fromBooth) { setBoothShots(null); setBoothLook(null); }
+    if (curPreview.fromBooth) { setBoothShots(null); setBoothLook(null); }
 
-      // Optimistic 0ms close: return straight to live viewfinder while upload runs in background & IndexedDB Outbox
-      vibrate(12);
-      setSending('idle');
-      setProgress(null);
-      exitPreview();
-      enqueueOptimisticMoment({
-        image,
-        video: curPreview.video || null,
-        videoStart: curPreview.library ? curTrimStart : 0,
-        videoLength: curPreview.library ? CLIP_S : 0,
-        caption,
-        preset: curPreset?.key || '',
-        overlayMeta: curPreset?.overlayMeta || null,
-        isPrivate: curSelected.has(SELF),
-        recipients: [...curSelected].filter((uid) => uid !== SELF),
-        fromBooth: !!curPreview.fromBooth,
-        videoMirror: !!curPreview.mirrorVideo,
-      }, user);
-    } catch (err) {
-      setSending('idle');
-      setProgress(null);
-      ui.error(err.message || 'Không chuẩn bị được khoảnh khắc để gửi');
-    }
+    // True 0ms optimistic dismiss: close preview immediately with zero spinner/banner, bake & upload silently in background
+    vibrate(10);
+    exitPreview();
+    sendingLockRef.current = false;
+
+    (async () => {
+      try {
+        let image = curPreview.video ? curPreview.image : (await bakeFinalPhoto(curPreview, curStickers));
+        if (detachedClip) {
+          try {
+            const extracted = await stillAt(detachedClip.v, curTrimStart);
+            if (extracted) image = extracted;
+          } finally {
+            URL.revokeObjectURL(detachedClip.url);
+          }
+        }
+        if (shouldSave) {
+          const blobToSave = curPreview.video || image;
+          if (blobToSave) {
+            downloadBlob(blobToSave, `locket-${Date.now()}.${curPreview.video ? (blobToSave.type.includes('mp4') ? 'mp4' : 'webm') : 'webp'}`);
+          }
+        }
+        enqueueOptimisticMoment({
+          image,
+          video: curPreview.video || null,
+          videoStart: curPreview.library ? curTrimStart : 0,
+          videoLength: curPreview.library ? CLIP_S : 0,
+          caption,
+          preset: curPreset?.key || '',
+          overlayMeta: curPreset?.overlayMeta || null,
+          isPrivate: curSelected.has(SELF),
+          recipients: [...curSelected].filter((uid) => uid !== SELF),
+          fromBooth: !!curPreview.fromBooth,
+          videoMirror: !!curPreview.mirrorVideo,
+        }, curUser);
+      } catch (err) {
+        if (detachedClip) {
+          try { URL.revokeObjectURL(detachedClip.url); } catch { /* ignore */ }
+        }
+        ui.error(err.message || 'Không gửi được khoảnh khắc');
+      }
+    })();
   };
 
   // library clip preview: play only the chosen window, on a loop
@@ -1582,7 +1659,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
   };
 
   const scheduleSend = () => {
-    if (!preview || preview.video || sending !== 'idle') return;
+    if (!preview || preview.video) return;
     openSchedulePickerSheet(async (sendAt) => {
       let caption = (captionRef.current?.textContent || '').trim();
       if (!caption && preset?.type === 'time') caption = preset.text || clock(Date.now());
@@ -1662,7 +1739,11 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
           playsInline
           muted
           autoPlay
-          onPlaying={() => setRecoverNeeded(null)}
+          onPlaying={() => {
+            autoRetryRef.current = 0;
+            setSwitching(false);
+            setRecoverNeeded(null);
+          }}
         />
         {!preview ? <LiveThemeFrameOverlay theme={activeCamTheme} enabled={themeFrameOn} /> : null}
         {!preview && zoomToast ? (
@@ -1733,7 +1814,6 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
           />
         ) : null}
         {draggingFile ? <div className="vf-msg drop-hint"><b>Thả ảnh hoặc video vào đây</b><span>Hỗ trợ căn khung vuông 1:1</span></div> : null}
-        {loadingFile ? <div className="vf-msg"><span className="spinner" /><span>Đang đọc video…</span></div> : null}
         {dualBusy ? (
           <div className="dual-cam-banner" role="status">
             {dualBusy.count > 0 ? <b>{dualBusy.count}</b> : <Spinner size="lg" />}
@@ -2048,18 +2128,10 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         <button type="button" key={spin} className={`cam-side flip ${spin ? 'spin' : ''}`} aria-label="Đổi camera" onClick={flip}><Icon name="flip" /></button>
       </div>
       <div className="cam-controls" data-when="preview">
-        <button type="button" className="cam-side" aria-label="Chụp lại" onClick={exitPreview} disabled={sending !== 'idle'}><Icon name="close" /></button>
-        <button type="button" className={`send-btn ${sending === 'done' ? 'done' : ''}`} aria-label="Gửi" onClick={send} disabled={sending !== 'idle'}>
-          {sending === 'sending' ? <Spinner /> : <Icon name={sending === 'done' ? 'checkBig' : 'send'} />}
-          {sending === 'sending' && typeof progress === 'number' ? (
-            <svg className="send-ring" viewBox="0 0 88 88" aria-hidden="true"><circle cx="44" cy="44" r="42" strokeDasharray={RING} strokeDashoffset={RING * (1 - progress)} /></svg>
-          ) : null}
+        <button type="button" className="cam-side" aria-label="Chụp lại" onClick={exitPreview}><Icon name="close" /></button>
+        <button type="button" className="send-btn pressable" aria-label="Gửi" onClick={send}>
+          <Icon name="send" />
         </button>
-        {sending === 'sending' ? (
-          <span className="send-status" role="status">
-            {typeof progress === 'number' ? `Đang tải lên ${Math.round(progress * 100)}%` : progress === 'processing' ? (preview?.video ? 'Đang xử lý video…' : 'Đang đăng…') : 'Đang gửi…'}
-          </span>
-        ) : null}
         <button type="button" className="cam-side" aria-label="Kiểu chú thích" onClick={openStyles}><Icon name="textStyle" /></button>
       </div>
 
@@ -2070,7 +2142,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         </span>
         <Icon name="chevDown" />
       </button>
-      <RecipientsBar user={user} friends={friends} selected={selected} onToggle={toggleRecipient} onApplyGroup={(uids) => setSelected(new Set(uids))} />
+      <RecipientsBar user={user} friends={friends} selected={selected} showGoldBadge={showGoldBadge} onToggle={toggleRecipient} onApplyGroup={(uids) => setSelected(new Set(uids))} />
       <input ref={fileRef} type="file" accept="image/*,video/*" hidden onChange={onFile} />
       <input ref={boothFileRef} type="file" accept="image/*" multiple hidden onChange={onBoothFiles} />
       {editor && boothShots ? (

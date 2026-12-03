@@ -131,14 +131,16 @@
 
 .recipients {
   margin-top: auto; margin-bottom: calc(var(--sab) + 2px); flex: none; width: 100%;
-  display: flex; gap: 14px; overflow-x: auto; padding: 6px 20px 8px; scrollbar-width: none;
+  display: flex; gap: 14px; overflow-x: auto; padding: 8px 20px 10px; scrollbar-width: none;
 }
 .recipients::-webkit-scrollbar { display: none; }
-.recipient { flex: none; width: 62px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--muted); }
+.recipient { flex: none; width: 64px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; color: var(--muted); }
 .recipient .avatar { --s: 50px; transition: box-shadow .2s, transform .2s var(--ease-ios); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px #3a3a3c; }
-.recipient span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recipient .avatar.gold-ring { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px rgba(245, 184, 65, 0.35), 0 0 12px rgba(245, 184, 65, 0.28); }
+.recipient > .recipient-name { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recipient.on { color: #fff; }
 .recipient.on .avatar { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--gold); }
+.recipient.on .avatar.gold-ring { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--gold), 0 0 14px rgba(245, 184, 65, 0.5); }
 .recipient:active .avatar { transform: scale(.92); }
 .recipient .avatar.all { background: var(--surface-2); color: #fff; }
 
@@ -247,19 +249,27 @@ button.caption-pill { font: inherit; font-size: 16px; font-weight: 800; cursor: 
 .shutter { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .viewfinder .shot-video.flip { transform: scaleX(-1); }
 
-/* video moments */
-.moment-media video { background: transparent; }
-.moment-media .vbadge { position: absolute; top: 16px; left: 16px; height: 30px; padding: 0 10px; border-radius: 15px; background: rgba(40, 40, 42, .6); display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 800; }
-.moment-media .vbadge svg { width: 11px; height: 11px; }
-.moment-media .vbar { position: absolute; left: 22%; right: 22%; top: 12px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .28); overflow: hidden; }
-.moment-media .vbar i { display: block; height: 100%; width: 0; background: #fff; }
+/* video moments: auto-loop cleanly with zero native/custom controls & zero long-press callout */
+.moment-media video {
+  background: transparent;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: opacity .16s ease-out;
+}
+.moment-media video::-webkit-media-controls,
+.moment-media video::-webkit-media-controls-enclosure,
+.moment-media video::-webkit-media-controls-panel,
+.moment-media video::-webkit-media-controls-start-playback-button,
+.moment-media video::-webkit-media-controls-play-button,
+.moment-media video::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  opacity: 0 !important;
+  -webkit-appearance: none !important;
+  pointer-events: none !important;
+}
 .moment-media .verr { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 16px; background: rgba(40, 40, 42, .78); font-size: 14px; font-weight: 800; white-space: nowrap; }
-.moment-media .mute { cursor: pointer; }
-
-/* video moments: tap the picture to pause / resume */
-.moment-media video { cursor: pointer; transition: opacity .2s; }
-.moment-media .vpaused { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 64px; height: 64px; border-radius: 50%; background: rgba(40, 40, 42, .6); display: grid; place-items: center; pointer-events: none; }
-.moment-media .vpaused svg { width: 26px; height: 26px; margin-left: 4px; }
 .cam-side[disabled] { opacity: .35; pointer-events: none; }
 
 /* video preview: length, sound toggle, 10-second trim window for library clips */

@@ -51,7 +51,31 @@ export function drawSquare(ctx, source, sw, sh, size, { mirror = false, zoomBy =
   ctx.restore();
 }
 
-export const toBlob = (canvas, quality = 0.96) => new Promise((r) => canvas.toBlob(r, 'image/jpeg', quality));
+let _webpEncodeOk = null;
+function supportsWebpBlob() {
+  if (_webpEncodeOk !== null) return _webpEncodeOk;
+  if (typeof document === 'undefined') return false;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    _webpEncodeOk = c.toDataURL('image/webp').startsWith('data:image/webp');
+  } catch {
+    _webpEncodeOk = false;
+  }
+  return _webpEncodeOk;
+}
+
+// Fast WebP encoding (85% quality ~120-180 KB vs ~950 KB JPEG 0.96) for instant mobile uploads; falls back to JPEG.
+export const toBlob = (canvas, quality = 0.85) => new Promise((resolve) => {
+  if (supportsWebpBlob()) {
+    canvas.toBlob((blob) => {
+      if (blob && blob.type === 'image/webp') resolve(blob);
+      else canvas.toBlob(resolve, 'image/jpeg', 0.88);
+    }, 'image/webp', quality);
+    return;
+  }
+  canvas.toBlob(resolve, 'image/jpeg', 0.88);
+});
 export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 // Load a library clip into a detached <video> to read its length and grab frames from it.

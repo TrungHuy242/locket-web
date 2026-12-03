@@ -29,8 +29,9 @@
 
 .nt-avatar { position: relative; flex: none; line-height: 0; }
 .nt-avatar .avatar { --s: 48px; }
+.nt-avatar .avatar-gold-seal { display: none; }
 .nt-kind {
-  position: absolute; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%;
+  position: absolute; z-index: 4; right: -4px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%;
   display: grid; place-items: center; box-shadow: 0 0 0 3px var(--bg); font-size: 13px; line-height: 1;
 }
 .nt-row.unread .nt-kind { box-shadow: 0 0 0 3px var(--surface); }

@@ -32,12 +32,12 @@
     border-radius: 27px; color: var(--label-2); font-size: 18px; font-weight: 800; text-align: left;
     transition: background .18s, color .18s, transform .18s var(--ease-ios);
   }
-  .side-item svg { width: 27px; height: 27px; }
+  .side-item > svg { width: 27px; height: 27px; }
   .side-item .avatar { --s: 28px; }
   .side-item:hover { background: var(--hover); color: var(--label); }
   .side-item:active { transform: scale(.97); }
   .side-item.on { background: var(--chip); color: var(--label); }
-  .side-item.on svg { color: var(--gold-text); }
+  .side-item.on > svg { color: var(--gold-text); }
   .side-item .badge { position: absolute; left: 34px; top: 6px; right: auto; }
   .side-label, .side-brand span.word, .side-foot { display: none; }
   .side-spacer { flex: 1; }

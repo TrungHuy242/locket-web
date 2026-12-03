@@ -600,7 +600,7 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
         <button type="button" className="peer-title" title="Xem hồ sơ" onClick={() => nav.push('friend', { uid: peer.uid, user: peer })}>
           <Avatar user={peer} />
           <span className="peer-name"><span className="name-with-badge">{peer.name}<GoldBadgeMark user={peer} size={15} /></span>
-            <small className={`live-state ${live}`}>{live === 'live' ? 'Trực tiếp' : live === 'connecting' ? 'Đang kết nối…' : 'Tự động cập nhật'}</small>
+            <small className={`live-state ${live}`}>{live === 'live' ? 'Trực tiếp' : 'Hoạt động'}</small>
           </span>
         </button>
         <span className="spacer" />
@@ -609,7 +609,7 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
         {status === 'loading' ? <SkeletonBubbles count={9} /> : null}
         {status === 'error' ? <StateView icon="chat" tone="error" title="Không tải được cuộc trò chuyện" text={error} /> : null}
         {older.hasMore ? (
-          <button type="button" className="btn btn-dark btn-sm older" onClick={loadOlder}>{older.loading ? 'Đang tải…' : 'Tải tin nhắn cũ hơn'}</button>
+          <button type="button" className="btn btn-dark btn-sm older" disabled={older.loading} onClick={loadOlder}>Xem tin nhắn cũ hơn</button>
         ) : status === 'ready' && messages.length ? <div className="stamp">Bắt đầu cuộc trò chuyện</div> : null}
         {all.map((m, i) => {
           const stamp = m.createdAt - last > 30 * 60 * 1000 ? <div className="stamp">{dayLabel(m.createdAt)}</div> : null;
@@ -663,7 +663,6 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
                   {m.reaction ? <span className="react">{m.reaction}</span> : null}
                 </div>
               </div>
-              {m.status === 'sending' && endOfRun ? <div className="seen">Đang gửi…</div> : null}
               {m.status === 'failed' ? (
                 <div className="seen failed">Không gửi được · <button type="button" className="link-btn" onClick={() => deliver(m)}>Thử lại</button>
                   {' · '}<button type="button" className="link-btn muted" onClick={() => setOutbox((box) => box.filter((x) => x.id !== m.id))}>Bỏ</button></div>

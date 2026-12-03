@@ -5,23 +5,22 @@ import { api } from '../api.js';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
 import { getCameraTheme } from '../lib/cameraThemes.js';
 import { Icon } from '../lib/icons.jsx';
-import { ago, directImageUrl, directVideoUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
+import { ago, directImageUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
 import { setSetting, useSettings } from '../lib/settings.js';
 import { siteConfigStore, useSiteConfig } from '../lib/siteConfig.js';
 import {
-  discardOutboxItem,
   flushPendingOutbox,
   hydrateOutboxForUser,
   outboxStore,
   readAccountSnapshot,
+  registerOutboxErrorHandler,
   registerOutboxPostedHandler,
-  sendOutboxItem,
 } from '../lib/outbox.js';
 import { RECONNECT_EVENT } from '../components/AppStatus.jsx';
 import { EMOJI_PALETTE, QUICK_EMOJI, appStore, loadFriends, loadNotifications, loadUnread, readFeedCache, refreshMe, useApp, writeFeedCache } from '../store.js';
 import { nav, useSection } from '../ui/nav.jsx';
 import { ui } from '../ui/overlays.jsx';
-import { SkeletonGrid, Spinner, StateView } from '../ui/kit.jsx';
+import { SkeletonGrid, StateView } from '../ui/kit.jsx';
 import { CameraPage } from './Camera.jsx';
 import { MomentPage } from './MomentPage.jsx';
 import { openFriends } from './Friends.jsx';
@@ -51,14 +50,9 @@ function GridView({ list, title, total, loaded, onPick, onClose, onMore, onCamer
     const label = `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
     if (label !== lastMonth) { lastMonth = label; cells.push(<div className="grid-month" key={`m-${label}`}>{label}</div>); }
     cells.push(
-      <button type="button" key={m.id} className={m.optimistic ? 'optimistic' : ''} onClick={() => onPick(i)}>
+      <button type="button" key={m.id} onClick={() => onPick(i)}>
         <img src={m.optimistic ? m.image : thumb(m.image)} alt="" loading="lazy" decoding="async" />
         {m.video ? <span className="vid"><Icon name="play" /></span> : null}
-        {m.optimistic ? (
-          <span className={`opt-pill ${m.outboxStatus || 'uploading'}`}>
-            {m.outboxStatus === 'failed' ? 'Lỗi' : m.outboxStatus === 'queued' ? 'Chờ mạng' : 'Đang gửi'}
-          </span>
-        ) : null}
       </button>,
     );
   });
@@ -79,15 +73,10 @@ function GridView({ list, title, total, loaded, onPick, onClose, onMore, onCamer
 
 const HistoryTile = memo(function HistoryTile({ moment: m, idx, active, onPick }) {
   return (
-    <button type="button" className={`${active ? 'on' : ''} ${m.optimistic ? 'optimistic' : ''}`} title={`${m.mine ? 'Bạn' : m.user.name} · ${ago(m.createdAt)}`}
+    <button type="button" className={active ? 'on' : ''} title={`${m.mine ? 'Bạn' : m.user.name} · ${ago(m.createdAt)}`}
       onClick={() => onPick(idx)}>
       <img src={m.optimistic ? m.image : thumb(m.image)} alt="" loading="lazy" decoding="async" draggable="false" />
       {m.video ? <span className="vid"><Icon name="play" /></span> : null}
-      {m.optimistic ? (
-        <span className={`opt-pill ${m.outboxStatus || 'uploading'}`}>
-          {m.outboxStatus === 'failed' ? 'Lỗi' : m.outboxStatus === 'queued' ? 'Chờ' : 'Gửi…'}
-        </span>
-      ) : null}
     </button>
   );
 });
@@ -114,7 +103,7 @@ const HistoryPanel = memo(function HistoryPanel({ visible, index, filterLabel, f
               : <StateView icon="camera" title="Chưa có khoảnh khắc nào" text="Ảnh bạn và bạn bè gửi sẽ xuất hiện ở đây." />
         )}
         {syncNote ? <p className="history-note">{syncNote}</p> : null}
-        {feed.total > loadedCount ? <button type="button" className="btn btn-dark btn-sm history-more" onClick={onMore}>{feed.loadingMore ? 'Đang tải…' : 'Tải thêm'}</button> : null}
+        {feed.total > loadedCount ? <button type="button" className="btn btn-dark btn-sm history-more" disabled={feed.loadingMore} onClick={onMore}>Xem thêm</button> : null}
       </div>
     </aside>
   );
@@ -231,9 +220,8 @@ export function Home({ under }) {
       setFeed((f) => ({ ...f, loaded: true, error: null, total, syncing: !!data.syncing }));
       writeFeedCache(appStore.get().user?.uid, momentsRef.current.length ? momentsRef.current : data.moments, total);
       clearTimeout(syncTimer.current);
-      // while the server is still pulling history from Locket, check back quickly
+      // while the server is still pulling history from Locket, check back silently
       if (data.syncing) syncTimer.current = setTimeout(() => loadFeed({ silent: true }), 3000);
-      else if (prev.syncing && !silent) ui.success('Đã đồng bộ xong lịch sử');
     } catch (err) {
       if (err.status === 401 || !alive.current) return;
       const wakeErr = appStore.get().wakingUp || err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504;
@@ -447,59 +435,21 @@ export function Home({ under }) {
     return undefined;
   }, [current, covered, loadActivity, settings.ghostView]);
 
-  /* ------------------------------------------------ 5-Step GPU Feed Prefetcher (images + next video) */
-  const videoWarmRef = useRef(null);
+  /* ------------------------------------------------ GPU Feed Prefetcher (images + adjacent video via MomentPage) */
   useEffect(() => {
     if (!visible.length || covered) return undefined;
     // currentIdx = -1 when on Camera (prefetches moments 0..4 immediately for <50ms swipe down!)
     const currentIdx = index > 0 ? index - 1 : -1;
-    const offsets = [1, 2, -1, 3, 4, 5];
+    const offsets = [1, 2, -1, 3, 4];
     for (const off of offsets) {
       const targetIdx = currentIdx + off;
       if (targetIdx < 0 || targetIdx >= visible.length) continue;
       const item = visible[targetIdx];
-      if (!item) continue;
+      if (!item || item.optimistic) continue;
       const hd = directImageUrl(item);
       if (hd) prefetchAndDecodeImage(hd);
-      if (off <= 2 && item.image) {
-        // Warm tiny ambient + preview thumbs in parallel
-        prefetchAndDecodeImage(thumb(item.image, 128));
-      }
     }
-
-    // Preload video metadata/first bytes for currentIndex + 1 so video starts playing instantly on swipe
-    const nextItem = visible[currentIdx + 1];
-    const nextVidUrl = nextItem?.video ? (directVideoUrl(nextItem) || nextItem.video) : '';
-    let preloadLink = document.head.querySelector('link[data-locket-vid-preload="1"]');
-    if (nextVidUrl) {
-      if (!preloadLink) {
-        preloadLink = document.createElement('link');
-        preloadLink.rel = 'preload';
-        preloadLink.as = 'video';
-        preloadLink.dataset.locketVidPreload = '1';
-        document.head.appendChild(preloadLink);
-      }
-      if (preloadLink.href !== nextVidUrl) preloadLink.href = nextVidUrl;
-
-      if (!videoWarmRef.current) {
-        const v = document.createElement('video');
-        v.muted = true;
-        v.playsInline = true;
-        v.preload = 'metadata';
-        videoWarmRef.current = v;
-      }
-      if (videoWarmRef.current.src !== nextVidUrl) {
-        videoWarmRef.current.src = nextVidUrl;
-        try { videoWarmRef.current.load(); } catch { /* ignore */ }
-      }
-    } else if (preloadLink) {
-      preloadLink.remove();
-    }
-
-    return () => {
-      const link = document.head.querySelector('link[data-locket-vid-preload="1"]');
-      if (link && !visible.length) link.remove();
-    };
+    return undefined;
   }, [index, visible, covered]);
 
   /* ------------------------------------------------ caption music (direct 30s preview + fallback lookup) */
@@ -623,7 +573,6 @@ export function Home({ under }) {
     setRefreshing(true);
     try {
       await loadFeed({ refresh: true, silent: true });
-      ui.success('Đã cập nhật bảng tin', 1500);
     } finally {
       setRefreshing(false);
     }
@@ -702,17 +651,16 @@ export function Home({ under }) {
       writeFeedCache(appStore.get().user?.uid, next, nextTotal);
       return next;
     });
-    vibrate([10, 30, 10]);
-    ui.success('Đã gửi khoảnh khắc');
   }, []);
 
   useEffect(() => {
     registerOutboxPostedHandler(onPosted);
-    return () => registerOutboxPostedHandler(null);
+    registerOutboxErrorHandler((msg) => ui.error(msg || 'Không gửi được khoảnh khắc'));
+    return () => {
+      registerOutboxPostedHandler(null);
+      registerOutboxErrorHandler(null);
+    };
   }, [onPosted]);
-
-  const activeOutbox = myOutbox[0] || null;
-  const outboxCount = myOutbox.length;
 
   /* ------------------------------------------------ render */
   const who = filterUid && (filterUid === user.uid ? { uid: user.uid, name: 'Bạn', badge: showGoldBadge ? 'locket_gold' : null } : friends.find((f) => f.uid === filterUid));
@@ -724,13 +672,13 @@ export function Home({ under }) {
   const view = index === 0 ? 'camera' : 'feed';
   const views = activity[current?.id]?.viewers || [];
   const loadedCount = moments.length;
-  const syncNote = feed.syncing ? 'Đang đồng bộ từ Locket…' : feed.total > loadedCount ? `${loadedCount} / ${feed.total} khoảnh khắc` : loadedCount ? `${loadedCount} khoảnh khắc` : '';
+  const syncNote = feed.total > loadedCount ? `${loadedCount} / ${feed.total} khoảnh khắc` : loadedCount ? `${loadedCount} khoảnh khắc` : '';
 
   let emptyBody;
   if (!visible.length) {
-    if (!feed.loaded) emptyBody = <div className="feed-boot-shimmer" role="status" aria-label="Đang tải khoảnh khắc"><span>Đang chuẩn bị khoảnh khắc…</span></div>;
+    if (!feed.loaded) emptyBody = <div className="feed-boot-shimmer" aria-hidden="true" />;
     else if (feed.error) emptyBody = <><b>Không tải được bảng tin</b>{feed.error}<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={() => { setFeed((f) => ({ ...f, loaded: false, error: null })); loadFeed({ refresh: true }); }}>Thử lại</button></>;
-    else if (filterUid && loadedCount < feed.total) emptyBody = <><b>Chưa thấy khoảnh khắc nào</b>Chưa có trong {loadedCount} khoảnh khắc đã tải.<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={loadMore}>Tải thêm</button></>;
+    else if (filterUid && loadedCount < feed.total) emptyBody = <><b>Chưa thấy khoảnh khắc nào</b>Chưa có trong {loadedCount} khoảnh khắc đã tải.<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={loadMore}>Xem thêm</button></>;
     else emptyBody = <><b>Chưa có khoảnh khắc nào</b>Chụp một tấm ảnh hoặc thêm bạn bè để bắt đầu.</>;
   }
 
@@ -751,54 +699,12 @@ export function Home({ under }) {
         '--cam-vf-btn-border': camTheme.vfBtnBorder || 'rgba(255, 255, 255, 0.16)',
       }}
     >
-      {activeOutbox ? (
-        <div className={`outbox-bar ${activeOutbox.status}`} role="status" aria-live="polite">
-          {activeOutbox.previewUrl ? (
-            <img className="ob-thumb" src={activeOutbox.previewUrl} alt="" />
-          ) : (
-            <span className="ob-thumb ob-ph"><Icon name="camera" /></span>
-          )}
-          <div className="ob-info">
-            <b>
-              {activeOutbox.status === 'uploading'
-                ? `Đang gửi${outboxCount > 1 ? ` (${outboxCount})` : ''} · ${Math.round((activeOutbox.progress || 0) * 100)}%`
-                : activeOutbox.status === 'processing'
-                  ? 'Đang xử lý & đăng lên Locket…'
-                  : activeOutbox.status === 'queued'
-                    ? `Đã lưu tạm${outboxCount > 1 ? ` (${outboxCount})` : ''} · Chờ mạng`
-                    : 'Không gửi được khoảnh khắc'}
-            </b>
-            {activeOutbox.error ? <small>{activeOutbox.error}</small> : null}
-          </div>
-          {activeOutbox.status === 'queued' || activeOutbox.status === 'failed' ? (
-            <div className="ob-actions">
-              <button type="button" className="ob-retry" onClick={() => sendOutboxItem(activeOutbox.id)}>Thử lại</button>
-              <button type="button" className="ob-x" aria-label="Hủy gửi" onClick={() => discardOutboxItem(activeOutbox.id)}>
-                <Icon name="closeSm" />
-              </button>
-            </div>
-          ) : (
-            <span className="spinner sm" aria-hidden="true" />
-          )}
-          <span className="ob-track" aria-hidden="true">
-            <i
-              className={activeOutbox.status === 'processing' ? 'indeterminate' : ''}
-              style={{ width: activeOutbox.status === 'uploading' ? `${Math.max(8, Math.round((activeOutbox.progress || 0) * 100))}%` : activeOutbox.status === 'processing' ? '100%' : '0%' }}
-            />
-          </span>
-        </div>
-      ) : null}
-      {pullDist > 20 || refreshing ? (
-        <div className="ptr-pill" role="status">
-          {refreshing ? <><span className="spinner" /> Đang làm mới…</> : pullDist >= 72 ? 'Thả ra để làm mới' : 'Kéo xuống để làm mới'}
-        </div>
-      ) : null}
       <div className="pager" ref={pagerRef} onScroll={onScroll} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
         <CameraPage active={index === 0 && !covered} latest={visible[0] || moments[0]} secondLatest={visible[1] || moments[1]} onPreviewChange={setPreviewing} onOpenHistory={() => goTo(1)} />
         {visible.length
           ? visible.map((m, i) => (
             (i + 1 >= index - 1 && i + 1 <= index + 3) ? (
-              <MomentPage key={m.id} moment={m} active={i + 1 === index && !covered} playingMusic={music === m.id}
+              <MomentPage key={m.id} moment={m} active={i + 1 === index && !covered} preload={!covered && i + 1 === index + 1} playingMusic={music === m.id}
                 onMusic={toggleMusic} onComments={showComments} onQuickReact={onQuickReact} />
             ) : (
               <section key={m.id} className="page page-moment" data-id={m.id} aria-hidden="true" />

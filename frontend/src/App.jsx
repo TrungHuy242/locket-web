@@ -3,7 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { api, setUnauthorizedHandler } from './api.js';
 import { appStore, resetApp, useApp } from './store.js';
 import { Icon } from './lib/icons.jsx';
-import { syncDocumentAppIcon } from './lib/appIcons.js';
+import { getAppIconPngBlob, syncDocumentAppIcon } from './lib/appIcons.js';
 import { hydrateGroupsFromServer, registerGroupsSyncHandler } from './lib/closeFriends.js';
 import { readAccountSnapshot, readBootUser, writeBootUser } from './lib/outbox.js';
 import { hydratePrefsFromServer, registerPrefsSyncHandler } from './lib/settings.js';
@@ -329,10 +329,26 @@ export function App() {
     registerPrefsSyncHandler((patch) => api.savePrefs(patch));
     registerGroupsSyncHandler((closeFriends) => api.savePrefs({ closeFriends }));
     const hasGold = !!(session.user?.gold?.active || session.user?.badge === 'locket_gold' || session.isAdmin);
-    api.getPrefs().then((prefs) => {
+    api.getPrefs().then(async (prefs) => {
       hydratePrefsFromServer(prefs);
       hydrateGroupsFromServer(prefs?.closeFriends);
-      syncDocumentAppIcon(prefs?.appIcon || 'classic', hasGold);
+      const chosenIcon = prefs?.appIcon || 'classic';
+      if (hasGold && chosenIcon !== 'classic') {
+        if (prefs?.appIconUrls) {
+          syncDocumentAppIcon(chosenIcon, true, prefs.appIconUrls);
+        } else {
+          syncDocumentAppIcon(chosenIcon, true);
+          // Backfill server PNG once for users who picked a custom icon prior to dynamic server icons
+          const blob = await getAppIconPngBlob(chosenIcon, 512, { fullBleed: true });
+          if (blob) {
+            api.setAppIcon(chosenIcon, blob).then((res) => {
+              if (res?.custom) syncDocumentAppIcon(chosenIcon, true, res);
+            }).catch(() => {});
+          }
+        }
+      } else {
+        syncDocumentAppIcon('classic', false);
+      }
     }).catch(() => {});
     setPhase('app');
     (window.requestIdleCallback || ((fn) => setTimeout(fn, 1500)))(prefetchPages);

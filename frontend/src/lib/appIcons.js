@@ -185,15 +185,17 @@ function drawTinyDaisy(ctx, x, y, r, petalColor, centerColor) {
   ctx.restore();
 }
 
-export function drawAppIcon(ctx, spec, size) {
+export function drawAppIcon(ctx, spec, size, { fullBleed = false } = {}) {
   const s = size;
   const cx = s / 2;
   const cy = s * 0.52;
   const hs = s * 0.34;
   ctx.save();
   ctx.clearRect(0, 0, s, s);
-  roundRect(ctx, 0, 0, s, s, s * 0.225);
-  ctx.clip();
+  if (!fullBleed) {
+    roundRect(ctx, 0, 0, s, s, s * 0.225);
+    ctx.clip();
+  }
 
   switch (spec.kind) {
     case 'classic_gold': {
@@ -553,11 +555,13 @@ export function drawAppIcon(ctx, spec, size) {
     }
   }
 
-  // Crisp subtle iOS squircle edge sheen
-  roundRect(ctx, 0, 0, s, s, s * 0.225);
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = Math.max(1, s * 0.016);
-  ctx.stroke();
+  // Crisp subtle iOS squircle edge sheen (in-app previews only; Home Screen icons stay full-bleed)
+  if (!fullBleed) {
+    roundRect(ctx, 0, 0, s, s, s * 0.225);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = Math.max(1, s * 0.016);
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -566,9 +570,10 @@ export function getAppIconSpec(id) {
   return APP_ICONS.find((item) => item.id === resolved) || APP_ICONS[0];
 }
 
-export function getAppIconDataUrl(id = 'classic', size = 160) {
+export function getAppIconDataUrl(id = 'classic', size = 160, opts = {}) {
   const spec = getAppIconSpec(id);
-  const key = `${spec.id}:${size}`;
+  const fullBleed = !!opts.fullBleed;
+  const key = `${spec.id}:${size}:${fullBleed ? 'fb' : 'sq'}`;
   if (cache.has(key)) return cache.get(key);
   if (typeof document === 'undefined') return '';
   const canvas = document.createElement('canvas');
@@ -576,25 +581,40 @@ export function getAppIconDataUrl(id = 'classic', size = 160) {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
-  drawAppIcon(ctx, spec, size);
+  drawAppIcon(ctx, spec, size, { fullBleed });
   const url = canvas.toDataURL('image/png');
   cache.set(key, url);
   return url;
 }
 
-export function syncDocumentAppIcon(iconId = 'classic', hasGold = false) {
+export function getAppIconPngBlob(id = 'classic', size = 512, { fullBleed = true } = {}) {
+  const spec = getAppIconSpec(id);
+  if (typeof document === 'undefined') return Promise.resolve(null);
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.resolve(null);
+  drawAppIcon(ctx, spec, size, { fullBleed });
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+export function syncDocumentAppIcon(iconId = 'classic', hasGold = false, serverUrls = null) {
   if (typeof document === 'undefined') return;
   const effectiveId = hasGold ? getAppIconSpec(iconId).id : 'classic';
-  const url = effectiveId === 'classic' ? '/icons/icon-192.png' : getAppIconDataUrl(effectiveId, 192);
-  if (!url) return;
-  let fav = document.querySelector('link[rel="icon"]');
+  const favUrl = serverUrls?.url192
+    || (effectiveId === 'classic' ? '/icons/icon-192.png' : getAppIconDataUrl(effectiveId, 192));
+  const touchUrl = serverUrls?.url180
+    || (effectiveId === 'classic' ? '/icons/apple-touch-icon.png' : getAppIconDataUrl(effectiveId, 180, { fullBleed: true }));
+  if (!favUrl) return;
+  let fav = document.querySelector('link[rel="icon"][type="image/png"]') || document.querySelector('link[rel="icon"]');
   if (!fav) {
     fav = document.createElement('link');
     fav.rel = 'icon';
     document.head.appendChild(fav);
   }
   fav.type = 'image/png';
-  fav.href = url;
+  fav.href = favUrl;
 
   let touch = document.querySelector('link[rel="apple-touch-icon"]');
   if (!touch) {
@@ -602,5 +622,10 @@ export function syncDocumentAppIcon(iconId = 'classic', hasGold = false) {
     touch.rel = 'apple-touch-icon';
     document.head.appendChild(touch);
   }
-  touch.href = url;
+  touch.href = touchUrl;
+
+  const manifest = document.querySelector('link[rel="manifest"]');
+  if (manifest) {
+    manifest.href = serverUrls?.manifestUrl || `/manifest.webmanifest?v=${encodeURIComponent(effectiveId)}`;
+  }
 }

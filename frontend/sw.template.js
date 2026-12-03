@@ -46,8 +46,11 @@ async function trimMediaCache(cache) {
 
 self.addEventListener('install', (event) => {
   // 'reload' skips the HTTP cache so a new version never precaches stale files
-  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })))));
-  // no skipWaiting(): an update waits until the user taps "Cập nhật", so a page is never swapped mid-use
+  event.waitUntil(
+    caches.open(SHELL_CACHE)
+      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -89,7 +92,7 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;          // fonts etc.: browser HTTP cache
   if (url.pathname.startsWith('/api/')) return;              // private API JSON: network only, never cached
-  if (url.pathname === '/sw.js') return;
+  if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest' || url.pathname.startsWith('/pwa-icon/')) return;
 
   if (req.mode === 'navigate') {
     // network first so a deploy is picked up; offline -> the cached shell (the app then shows its offline screen)

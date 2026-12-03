@@ -7,7 +7,7 @@ import react from '@vitejs/plugin-react';
 // static shell) and a version derived from them: any change to the build gives a new service worker,
 // which the app offers to the user as an update.
 function serviceWorker() {
-  const STATIC = ['/', '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
+  const STATIC = ['/', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
     '/icons/maskable-512.png', '/icons/apple-touch-icon.png', '/icons/favicon-32.png'];
   return {
     name: 'locket-service-worker',

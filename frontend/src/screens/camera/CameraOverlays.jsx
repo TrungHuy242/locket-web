@@ -451,14 +451,13 @@ export function PreviewLayers({
   return (
     <>
       {preview.imageUrl ? <img className="shot" data-when="preview" src={preview.imageUrl} alt="Ảnh vừa chụp" /> : null}
-      {preview.videoUrl ? <video ref={shotVideoRef} className={`shot shot-video ${preview.mirrorVideo ? 'flip' : ''}`} src={preview.videoUrl} playsInline muted loop autoPlay onTimeUpdate={onShotTime} /> : null}
+      {preview.videoUrl ? <video ref={shotVideoRef} className={`shot shot-video ${preview.mirrorVideo ? 'flip' : ''}`} src={preview.videoUrl} playsInline muted loop autoPlay controls={false} disablePictureInPicture onTimeUpdate={onShotTime} /> : null}
       {preview.library && !preview.decodable ? (
         <div className="vf-msg"><b>Không xem trước được video này</b><span>Trình duyệt không giải mã được định dạng của video. Bạn vẫn có thể gửi: máy chủ sẽ xử lý và tạo ảnh bìa.</span></div>
       ) : null}
       {preview.video ? (
         <div className="shot-tools" data-when="preview">
           <div className="shot-tools-left">
-            <span className="shot-len"><Icon name="play" />{mmss(preview.seconds || 0)}</span>
             {canEditBooth ? (
               <button type="button" className="shot-edit-booth" onClick={onEditBooth}><Icon name="pencil" /><span>Sửa khung</span></button>
             ) : null}
@@ -565,7 +564,7 @@ export function CaptionEditor({
   );
 }
 
-export function RecipientsBar({ user, friends, selected, onToggle, onApplyGroup }) {
+export function RecipientsBar({ user, friends, selected, showGoldBadge, onToggle, onApplyGroup }) {
   const groups = useGroups();
   const friendIds = new Set(friends.map((f) => f.uid));
   const pickedFriends = [...selected].filter((id) => id !== SELF && friendIds.has(id));
@@ -616,10 +615,10 @@ export function RecipientsBar({ user, friends, selected, onToggle, onApplyGroup 
   return (
     <div className="recipients" data-when="preview">
       <button type="button" className={`recipient ${selected.size === 0 ? 'on' : ''}`} onClick={() => onToggle('')}>
-        <span className="avatar all"><Icon name="people" /></span><span>Tất cả</span>
+        <span className="avatar all"><Icon name="people" /></span><span className="recipient-name">Tất cả</span>
       </button>
       <button type="button" className={`recipient ${selected.has(SELF) ? 'on' : ''}`} onClick={() => onToggle(SELF)}>
-        <Avatar user={user} /><span>Chỉ mình tôi</span>
+        <Avatar user={user} goldBadge={showGoldBadge} /><span className="recipient-name">Chỉ mình tôi</span>
       </button>
       {groups.map((g) => {
         const valid = g.uids.filter((u) => friendIds.has(u));
@@ -628,18 +627,18 @@ export function RecipientsBar({ user, friends, selected, onToggle, onApplyGroup 
           <button type="button" key={g.id} className={`recipient ${active ? 'on' : ''}`}
             title={`${g.name} (${valid.length} người) — bấm lại khi đang chọn để xóa nhóm`}
             onClick={(e) => onGroupClick(g, e)}>
-            <span className="avatar grp"><Icon name="star" /></span><span>{g.name}</span>
+            <span className="avatar grp"><Icon name="star" /></span><span className="recipient-name">{g.name}</span>
           </button>
         );
       })}
       {pickedFriends.length > 0 ? (
         <button type="button" className="recipient" onClick={createGroup} title="Lưu nhóm đang chọn">
-          <span className="avatar add-grp"><Icon name="plus" /></span><span>Lưu nhóm</span>
+          <span className="avatar add-grp"><Icon name="plus" /></span><span className="recipient-name">Lưu nhóm</span>
         </button>
       ) : null}
       {friends.map((f) => (
         <button type="button" key={f.uid} className={`recipient ${selected.has(f.uid) ? 'on' : ''}`} onClick={() => onToggle(f.uid)}>
-          <Avatar user={f} /><span>{f.firstName || f.name}</span>
+          <Avatar user={f} /><span className="recipient-name">{f.firstName || f.name}</span>
         </button>
       ))}
     </div>

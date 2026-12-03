@@ -7,9 +7,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { Avatar, GoldBadgeMark } from '../../components/Avatar.jsx';
-import { APP_ICONS, getAppIconDataUrl, syncDocumentAppIcon } from '../../lib/appIcons.js';
+import { APP_ICONS, getAppIconDataUrl, getAppIconPngBlob, syncDocumentAppIcon } from '../../lib/appIcons.js';
 import { CAMERA_THEMES, formatEditionDate } from '../../lib/cameraThemes.js';
-import { thumb, vibrate } from '../../lib/format.js';
+import { downloadBlob, thumb, vibrate } from '../../lib/format.js';
 import { Icon } from '../../lib/icons.jsx';
 import { getSettings, setSetting, useSettings } from '../../lib/settings.js';
 import { appStore, useApp } from '../../store.js';
@@ -421,7 +421,7 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
     ui.success(`Đã áp dụng chủ đề "${previewTheme.name}"`, 1600);
   };
 
-  const applyIconDirect = () => {
+  const applyIconDirect = async () => {
     if (!hasGold) {
       onClose?.();
       openFeedbackSheet('gold_request');
@@ -430,7 +430,12 @@ export function LocketGoldSheet({ reasonText = '', onClose }) {
     vibrate(12);
     setSetting('appIcon', selectedIcon.id);
     syncDocumentAppIcon(selectedIcon.id, true);
-    ui.success(`Đã đổi biểu tượng "${selectedIcon.name}"`, 1500);
+    try {
+      const blob = selectedIcon.id === 'classic' ? null : await getAppIconPngBlob(selectedIcon.id, 512, { fullBleed: true });
+      const res = await api.setAppIcon(selectedIcon.id, blob);
+      syncDocumentAppIcon(selectedIcon.id, true, res?.custom ? res : null);
+    } catch { /* local fallback already applied */ }
+    ui.success(`Đã đổi biểu tượng "${selectedIcon.name}"`, 1600);
   };
 
   const handlePerkClick = (perk) => {
@@ -834,13 +839,14 @@ export function AppIconSheet({ onClose }) {
   const settings = useSettings();
   const hasGold = useHasGold();
   const activeId = hasGold ? (settings.appIcon || 'classic') : 'classic';
+  const [syncedCustom, setSyncedCustom] = useState(activeId !== 'classic');
 
   const previews = useMemo(
     () => APP_ICONS.map((ic) => ({ ...ic, url: getAppIconDataUrl(ic.id, 168) })),
     [],
   );
 
-  const pick = (ic) => {
+  const pick = async (ic) => {
     if (!hasGold && !ic.free) {
       onClose?.();
       openLocketGoldSheet(`Biểu tượng "${ic.name}" thuộc gói Locket Gold. Hãy gửi yêu cầu để mở khóa ngay!`);
@@ -849,7 +855,23 @@ export function AppIconSheet({ onClose }) {
     vibrate(12);
     setSetting('appIcon', ic.id);
     syncDocumentAppIcon(ic.id, hasGold);
-    ui.success(`Đã đổi biểu tượng sang "${ic.name}"`, 1500);
+    try {
+      const blob = ic.id === 'classic' ? null : await getAppIconPngBlob(ic.id, 512, { fullBleed: true });
+      const res = await api.setAppIcon(ic.id, blob);
+      syncDocumentAppIcon(ic.id, hasGold, res?.custom ? res : null);
+      setSyncedCustom(Boolean(res?.custom));
+    } catch {
+      setSyncedCustom(ic.id !== 'classic');
+    }
+    ui.success(`Đã đổi biểu tượng sang "${ic.name}"`, 1800);
+  };
+
+  const downloadPng = async () => {
+    const blob = await getAppIconPngBlob(activeId, 512, { fullBleed: true });
+    if (blob) {
+      downloadBlob(blob, `locket-icon-${activeId}.png`);
+      ui.success('Đã tải ảnh biểu tượng PNG 512×512');
+    }
   };
 
   return (
@@ -882,6 +904,19 @@ export function AppIconSheet({ onClose }) {
             </button>
           );
         })}
+      </div>
+      <div className="app-icon-guide">
+        <div className="app-icon-guide-text">
+          <b>Cập nhật biểu tượng ngoài Màn hình chính</b>
+          <p>
+            {syncedCustom
+              ? 'Biểu tượng mới đã được lưu trực tiếp trên máy chủ. Do cơ chế bảo mật của iPhone/Android với lối tắt đã cài sẵn, hãy xóa biểu tượng cũ ngoài Màn hình chính rồi bấm Chia sẻ → Thêm vào MH chính lại 1 lần để hiện biểu tượng mới ngay.'
+              : 'Chọn một mẫu biểu tượng bên trên rồi thêm Locket ra Màn hình chính để hiển thị biểu tượng tùy chỉnh.'}
+          </p>
+        </div>
+        <button type="button" className="btn btn-dark btn-sm app-icon-dl pressable" onClick={downloadPng}>
+          <Icon name="download" /> Tải ảnh biểu tượng PNG
+        </button>
       </div>
     </div>
   );

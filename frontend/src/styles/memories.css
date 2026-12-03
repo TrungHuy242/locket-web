@@ -11,7 +11,7 @@
 .mem-row.scroll::-webkit-scrollbar { display: none; }
 .mem-row.between { justify-content: space-between; flex-wrap: nowrap; }
 .mem-row .chip { flex: none; min-height: 34px; padding: 6px 13px; gap: 6px; color: var(--label-2); cursor: pointer; }
-.mem-row .chip svg { width: 14px; height: 14px; }
+.mem-row .chip > svg { width: 14px; height: 14px; }
 .mem-row .chip.sm { min-height: 30px; padding: 4px 11px; font-size: 14px; }
 .mem-row .chip.on { background: var(--chip-on); color: var(--chip-on-text); }
 .mem-row .chip .cnt { font-size: 12px; font-weight: 800; opacity: .55; }

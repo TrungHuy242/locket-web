@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import io
 import json
 import logging
 import math
@@ -19,6 +20,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+
+from PIL import Image
 
 from . import config, state_sync
 
@@ -173,6 +176,129 @@ def _merge_prefs(raw: object) -> dict:
     base["lastLocation"] = _sanitize_location(raw.get("lastLocation"))
     base["updatedAt"] = int(raw.get("updatedAt") or 0)
     return base
+
+
+_UID_HASH_RE = re.compile(r"^[a-f0-9]{32}$")
+_ICON_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,40}$")
+_ICON_SIZES = (180, 192, 512)
+
+
+def uid_hash(uid: str) -> str:
+    return _uid_hash(uid)
+
+
+def _icon_file(uh: str, icon_id: str) -> Path:
+    return config.ACCOUNTS_DIR / uh / f"app_icon_{icon_id}.png"
+
+
+def _sanitize_icon_id(icon_id: str) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(icon_id or "classic"))[:40]
+    return clean or "classic"
+
+
+def save_custom_app_icon(uid: str, icon_id: str, png_bytes: Optional[bytes] = None) -> dict:
+    """Persist the user's chosen PWA Home Screen icon PNG (512x512) per account."""
+    u = (uid or "").strip()
+    if not u:
+        return {"uidHash": "", "iconId": "classic", "custom": False}
+    uh = _uid_hash(u)
+    clean_id = _sanitize_icon_id(icon_id)
+    acct_dir = config.ACCOUNTS_DIR / uh
+    with _LOCK:
+        cur = _merge_prefs(_read_json(_prefs_path(u), DEFAULT_PREFS))
+        cur["appIcon"] = clean_id
+        cur["updatedAt"] = int(time.time() * 1000)
+
+        if clean_id == "classic" or not png_bytes:
+            if acct_dir.is_dir():
+                for old in acct_dir.glob("app_icon_*.png"):
+                    try:
+                        old.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            _atomic_write_json(_prefs_path(u), cur)
+            state_sync.mark_dirty(urgent=True)
+            return {"uidHash": uh, "iconId": "classic", "custom": False}
+
+        # Validate & normalize PNG to crisp 512x512 opaque RGB/RGBA PNG
+        try:
+            img = Image.open(io.BytesIO(png_bytes))
+            img = img.convert("RGB").resize((512, 512), Image.Resampling.LANCZOS)
+            out_buf = io.BytesIO()
+            img.save(out_buf, format="PNG", optimize=True)
+            normalized = out_buf.getvalue()
+        except Exception as exc:
+            raise ValueError("Ảnh biểu tượng không hợp lệ.") from exc
+
+        acct_dir.mkdir(parents=True, exist_ok=True)
+        target = _icon_file(uh, clean_id)
+        tmp = target.with_name(f"{target.name}.{os.getpid()}.{time.time_ns()}.tmp")
+        try:
+            tmp.write_bytes(normalized)
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        for old in acct_dir.glob("app_icon_*.png"):
+            if old != target:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        _atomic_write_json(_prefs_path(u), cur)
+    state_sync.mark_dirty(urgent=True)
+    return {
+        "uidHash": uh,
+        "iconId": clean_id,
+        "custom": True,
+        "url180": f"/pwa-icon/{uh}/{clean_id}/180.png",
+        "url192": f"/pwa-icon/{uh}/{clean_id}/192.png",
+        "url512": f"/pwa-icon/{uh}/{clean_id}/512.png",
+        "manifestUrl": f"/manifest.webmanifest?v={clean_id}",
+    }
+
+
+def has_custom_app_icon(uid_hash_str: str, icon_id: str) -> bool:
+    if not _UID_HASH_RE.match(uid_hash_str or "") or not _ICON_ID_RE.match(icon_id or ""):
+        return False
+    if icon_id == "classic":
+        return False
+    return _icon_file(uid_hash_str, icon_id).is_file()
+
+
+def get_custom_app_icon_info(uid: str) -> Optional[tuple[str, str]]:
+    u = (uid or "").strip()
+    if not u:
+        return None
+    uh = _uid_hash(u)
+    prefs = get_prefs(u)
+    icon_id = _sanitize_icon_id(prefs.get("appIcon") or "classic")
+    if icon_id != "classic" and _icon_file(uh, icon_id).is_file():
+        return uh, icon_id
+    return None
+
+
+def load_custom_app_icon(uid_hash_str: str, icon_id: str, size: int = 192) -> Optional[bytes]:
+    if not has_custom_app_icon(uid_hash_str, icon_id):
+        return None
+    target_size = size if size in _ICON_SIZES else 192
+    src = _icon_file(uid_hash_str, icon_id)
+    try:
+        raw = src.read_bytes()
+    except OSError:
+        return None
+    if target_size == 512:
+        return raw
+    try:
+        img = Image.open(io.BytesIO(raw)).convert("RGB").resize((target_size, target_size), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return None
 
 
 def get_prefs(uid: str) -> dict:
