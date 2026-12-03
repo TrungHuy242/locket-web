@@ -273,6 +273,9 @@ class AiConfigBody(BaseModel):
     model: Optional[str] = Field(default=None, max_length=80)
     clear: bool = False
     clearKey: bool = False
+    openrouterApiKey: Optional[str] = Field(default=None, max_length=256)
+    openrouterModels: Optional[list[str] | str] = None
+    clearOpenrouterKey: bool = False
 
 
 @router.get("/api/admin/users")
@@ -380,6 +383,9 @@ def admin_put_ai_config(body: AiConfigBody, actor: str = Depends(require_admin))
         api_key=body.apiKey,
         model=body.model,
         clear=body.clear or body.clearKey,
+        openrouter_api_key=body.openrouterApiKey,
+        openrouter_models=body.openrouterModels,
+        clear_openrouter=body.clearOpenrouterKey,
         actor=actor,
     )
 

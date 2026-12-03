@@ -40,7 +40,9 @@ export function AdminFeatures({ onDirtyChange, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [aiInfo, setAiInfo] = useState(null);
   const [aiKeyInput, setAiKeyInput] = useState('');
-  const [aiModel, setAiModel] = useState('gemini-2.5-flash-image');
+  const [aiModel, setAiModel] = useState('gemini-flash-latest');
+  const [orKeyInput, setOrKeyInput] = useState('');
+  const [orModelsInput, setOrModelsInput] = useState('openrouter/free\nnvidia/nemotron-3-ultra:free\ngoogle/gemma-4-31b-it:free\nliquid/lfm-3.1-8b-instruct:free');
   const [aiBusy, setAiBusy] = useState(false);
 
   useEffect(() => {
@@ -55,6 +57,9 @@ export function AdminFeatures({ onDirtyChange, onSaved }) {
       .then((info) => {
         setAiInfo(info);
         if (info?.model) setAiModel(info.model);
+        if (Array.isArray(info?.openrouterModels) && info.openrouterModels.length) {
+          setOrModelsInput(info.openrouterModels.join('\n'));
+        }
       })
       .catch(() => {});
   }, []);
@@ -69,9 +74,37 @@ export function AdminFeatures({ onDirtyChange, onSaved }) {
       setAiInfo(updated);
       setAiKeyInput('');
       await loadSiteConfig();
-      ui.success(clearKey ? 'Đã xóa khóa Gemini API' : 'Đã lưu cấu hình AI Locket Looks (Gemini)!');
+      ui.success(clearKey ? 'Đã xóa khóa Gemini API' : 'Đã lưu cấu hình Gemini AI!');
     } catch (err) {
       ui.error(err.message || 'Không lưu được cấu hình AI');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const saveOpenRouter = async (clearOpenrouterKey = false) => {
+    setAiBusy(true);
+    try {
+      const models = orModelsInput
+        .split(/[\n,\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const payload = clearOpenrouterKey
+        ? { clearOpenrouterKey: true, openrouterModels: models }
+        : {
+          ...(orKeyInput.trim() ? { openrouterApiKey: orKeyInput.trim() } : {}),
+          openrouterModels: models,
+        };
+      const updated = await api.admin.saveAiConfig(payload);
+      setAiInfo(updated);
+      setOrKeyInput('');
+      if (Array.isArray(updated?.openrouterModels) && updated.openrouterModels.length) {
+        setOrModelsInput(updated.openrouterModels.join('\n'));
+      }
+      await loadSiteConfig();
+      ui.success(clearOpenrouterKey ? 'Đã xóa khóa OpenRouter API' : 'Đã lưu cấu hình OpenRouter AI (xoay vòng miễn phí)!');
+    } catch (err) {
+      ui.error(err.message || 'Không lưu được cấu hình OpenRouter');
     } finally {
       setAiBusy(false);
     }
@@ -195,6 +228,59 @@ export function AdminFeatures({ onDirtyChange, onSaved }) {
                 <b style={{ fontSize: 16 }}>{appName} đang bảo trì</b>
                 <div className="adm-mockup-tag">{cfg.maintenance.message}</div>
               </div>
+            </div>
+          </div>
+
+          <div className="adm-card" style={{ marginTop: 16 }}>
+            <div className="adm-section-head">
+              <h3><Icon name="sparkles" /> OpenRouter AI (Xoay vòng 4 model miễn phí)</h3>
+              <span className={`adm-tag ${aiInfo?.openrouterHasKey ? 'online' : 'info'}`}>
+                {aiInfo?.openrouterHasKey ? `● Đã kích hoạt (${aiInfo.openrouterMaskedKey})` : 'Chưa gắn OpenRouter Key'}
+              </span>
+            </div>
+
+            <div className="adm-field">
+              <label htmlFor="adm-or-key">Khóa OpenRouter API Key</label>
+              <input
+                id="adm-or-key"
+                type="password"
+                className="adm-input"
+                autoComplete="off"
+                placeholder={aiInfo?.openrouterHasKey ? `Đang dùng ${aiInfo.openrouterMaskedKey} — nhập khóa mới để thay thế…` : 'Dán khóa sk-or-v1-... từ openrouter.ai'}
+                value={orKeyInput}
+                onChange={(e) => setOrKeyInput(e.target.value)}
+              />
+              <small>
+                Tự động xoay vòng qua danh sách model miễn phí (round-robin) và chuyển model dự phòng ngay lập tức nếu gặp giới hạn 429.
+              </small>
+            </div>
+
+            <div className="adm-field" style={{ marginTop: 10 }}>
+              <label htmlFor="adm-or-models">Danh sách model xoay vòng (mỗi dòng 1 model)</label>
+              <textarea
+                id="adm-or-models"
+                className="adm-textarea"
+                rows={4}
+                value={orModelsInput}
+                onChange={(e) => setOrModelsInput(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="check"
+                loading={aiBusy}
+                onClick={() => saveOpenRouter(false)}
+              >
+                Lưu OpenRouter AI
+              </Button>
+              {aiInfo?.openrouterHasKey && aiInfo?.openrouterSource === 'admin' ? (
+                <Button variant="destructive-tinted" size="sm" icon="trash" loading={aiBusy} onClick={() => saveOpenRouter(true)}>
+                  Xóa khóa OpenRouter
+                </Button>
+              ) : null}
             </div>
           </div>
 

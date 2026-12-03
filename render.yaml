@@ -24,3 +24,7 @@ services:
         sync: false
       - key: LOCKET_BACKUP_KEY
         sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODELS
+        value: openrouter/free,nvidia/nemotron-3-ultra:free,google/gemma-4-31b-it:free,liquid/lfm-3.1-8b-instruct:free

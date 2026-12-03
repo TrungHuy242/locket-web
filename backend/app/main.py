@@ -1903,13 +1903,21 @@ async def suggest_caption(
     image: UploadFile = File(...),
     p: Provider = Depends(current),
 ):
-    """Analyze a captured photo with Gemini (`gemini-flash-latest` + auto-discovery on 404)
+    """Analyze a captured photo with OpenRouter (4-model free rotation) or Gemini fallback
     and return 4 natural Vietnamese captions."""
+    or_key, _ = admin_store.get_openrouter_key()
+    or_models = admin_store.get_openrouter_models()
     api_key, _ = admin_store.get_gemini_key()
     model = admin_store.get_gemini_model()
     raw_bytes = await run_in_threadpool(_read_upload, image, config.MAX_IMAGE_BYTES)
     try:
-        suggestions = await tools.suggest_captions(raw_bytes, api_key=api_key, model=model)
+        suggestions = await tools.suggest_captions(
+            raw_bytes,
+            api_key=api_key,
+            model=model,
+            openrouter_key=or_key,
+            openrouter_models=or_models,
+        )
     except LookupError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:

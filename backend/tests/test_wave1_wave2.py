@@ -197,6 +197,7 @@ def test_ai_suggest_caption_endpoint_and_gemini_404_auto_discovery(isolated_data
     prov = _FakeProvider("uid_v", "v@example.com", "Voice", "voice")
     sid = "v" * 32
     monkeypatch.setattr(main.store, "get", lambda s: prov if s == sid else None)
+    monkeypatch.setattr(main.admin_store, "get_openrouter_key", lambda: ("", "none"))
     monkeypatch.setattr(main.admin_store, "get_gemini_key", lambda: ("fake-gemini-key-404", "test"))
     monkeypatch.setattr(main.admin_store, "get_gemini_model", lambda: "gemini-1.5-flash")
 

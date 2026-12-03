@@ -160,6 +160,32 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", GEMINI_DEFAULT_MODEL).strip() or G
 def get_gemini_default_model() -> str:
     return os.environ.get("GEMINI_MODEL", "").strip() or GEMINI_MODEL
 
+
+# Default OpenRouter free-tier rotating model pool (round-robin + automatic fallback on 429/404)
+OPENROUTER_DEFAULT_MODELS: tuple[str, ...] = (
+    "openrouter/free",
+    "nvidia/nemotron-3-ultra:free",
+    "google/gemma-4-31b-it:free",
+    "liquid/lfm-3.1-8b-instruct:free",
+)
+
+
+def parse_model_list(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    if raw is None:
+        return []
+    parts = raw if isinstance(raw, (list, tuple)) else str(raw).replace("\n", ",").replace(" ", ",").split(",")
+    out: list[str] = []
+    for item in parts:
+        cleaned = str(item or "").strip()
+        if cleaned and cleaned not in out:
+            out.append(cleaned)
+    return out
+
+
+def get_openrouter_default_models() -> list[str]:
+    env_models = parse_model_list(os.environ.get("OPENROUTER_MODELS", ""))
+    return env_models or list(OPENROUTER_DEFAULT_MODELS)
+
 # Optional persistent state sync to a PRIVATE Hugging Face Dataset (for ephemeral free PaaS containers)
 HF_REPO = os.environ.get("LOCKET_HF_REPO", "").strip()
 HF_TOKEN = (os.environ.get("LOCKET_HF_TOKEN") or os.environ.get("HF_TOKEN") or "").strip()

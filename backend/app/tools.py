@@ -7,6 +7,7 @@ import asyncio
 import logging
 import math
 import re
+import threading
 import time
 import unicodedata
 from typing import Optional
@@ -1214,7 +1215,281 @@ async def generate_ai_look(
     raise RuntimeError(last_err)
 
 
-# --------------------------------------------------------------------------- Gemini AI Smart Caption Suggestions
+# --------------------------------------------------------------------------- OpenRouter Free Multi-Model Rotation Engine
+_OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+_OPENROUTER_RR_LOCK = threading.Lock()
+_OPENROUTER_RR_INDEX = 0
+_OPENROUTER_COOLDOWN: dict[str, float] = {}
+_OPENROUTER_COOLDOWN_SECONDS = 45.0
+_OPENROUTER_CATALOG_LOCK = threading.Lock()
+_OPENROUTER_CATALOG_TS = 0.0
+_OPENROUTER_CATALOG_INFO: dict[str, set[str]] = {}   # model_id -> set of input modalities
+
+# Live OpenRouter slug aliases so renamed/text-only configured free slugs seamlessly map to active free siblings
+_OPENROUTER_VISION_ALIASES: dict[str, tuple[str, ...]] = {
+    "openrouter/free": ("openrouter/free",),
+    "nvidia/nemotron-3-ultra:free": (
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    ),
+    "google/gemma-4-31b-it:free": (
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+    ),
+    "liquid/lfm-3.1-8b-instruct:free": (),
+}
+_OPENROUTER_TEXT_ALIASES: dict[str, tuple[str, ...]] = {
+    "openrouter/free": ("openrouter/free",),
+    "nvidia/nemotron-3-ultra:free": (
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-super-vl:free",
+        "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+    ),
+    "google/gemma-4-31b-it:free": (
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+    ),
+    "liquid/lfm-3.1-8b-instruct:free": (
+        "liquid/lfm-3-1.7b:free",
+    ),
+}
+
+
+def _next_openrouter_start(pool_len: int) -> int:
+    """Thread-safe round-robin index advancing across all configured free models on each request."""
+    global _OPENROUTER_RR_INDEX
+    if pool_len <= 1:
+        return 0
+    with _OPENROUTER_RR_LOCK:
+        idx = _OPENROUTER_RR_INDEX % pool_len
+        _OPENROUTER_RR_INDEX = (_OPENROUTER_RR_INDEX + 1) % (pool_len * 1000)
+        return idx
+
+
+def _mark_openrouter_cooldown(model_id: str, seconds: float = _OPENROUTER_COOLDOWN_SECONDS) -> None:
+    with _OPENROUTER_RR_LOCK:
+        _OPENROUTER_COOLDOWN[model_id] = time.time() + seconds
+
+
+def _is_openrouter_cooled_down(model_id: str) -> bool:
+    with _OPENROUTER_RR_LOCK:
+        until = _OPENROUTER_COOLDOWN.get(model_id, 0.0)
+    return time.time() < until
+
+
+async def _refresh_openrouter_catalog(client: httpx.AsyncClient, api_key: str) -> dict[str, set[str]]:
+    global _OPENROUTER_CATALOG_TS
+    now = time.time()
+    with _OPENROUTER_CATALOG_LOCK:
+        if _OPENROUTER_CATALOG_INFO and now - _OPENROUTER_CATALOG_TS < 900:
+            return dict(_OPENROUTER_CATALOG_INFO)
+    try:
+        res = await client.get(
+            _OPENROUTER_MODELS_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=10.0,
+        )
+        if res.status_code == 200:
+            parsed: dict[str, set[str]] = {}
+            for item in res.json().get("data") or []:
+                mid = str(item.get("id") or "").strip()
+                if not mid:
+                    continue
+                mods = (item.get("architecture") or {}).get("input_modalities") or ["text"]
+                parsed[mid] = {str(m).lower() for m in mods}
+            if parsed:
+                with _OPENROUTER_CATALOG_LOCK:
+                    _OPENROUTER_CATALOG_INFO.clear()
+                    _OPENROUTER_CATALOG_INFO.update(parsed)
+                    _OPENROUTER_CATALOG_TS = now
+                return dict(parsed)
+    except Exception as exc:
+        log.debug("OpenRouter model catalog refresh skipped: %s", exc)
+    with _OPENROUTER_CATALOG_LOCK:
+        return dict(_OPENROUTER_CATALOG_INFO)
+
+
+def build_openrouter_plan(
+    configured_models: list[str] | None,
+    *,
+    has_image: bool,
+    catalog: dict[str, set[str]] | None = None,
+) -> list[tuple[str, bool]]:
+    """Build a round-robin list of `(model_id, send_image)` attempts across the 4-model free pool.
+    Healthy models go first; recently 429-throttled models are moved behind healthy backups."""
+    from . import config as _cfg
+
+    pool = _cfg.parse_model_list(configured_models) or _cfg.get_openrouter_default_models()
+    start = _next_openrouter_start(len(pool))
+    rotated = pool[start:] + pool[:start]
+    cat = catalog or {}
+
+    vision_entries: list[tuple[str, bool]] = []
+    text_entries: list[tuple[str, bool]] = []
+    seen_vision: set[str] = set()
+    seen_text: set[str] = set()
+
+    def _add_vision(mid: str) -> None:
+        if not mid or mid in seen_vision:
+            return
+        if cat and mid in cat and "image" not in cat[mid]:
+            return
+        seen_vision.add(mid)
+        vision_entries.append((mid, True))
+
+    def _add_text(mid: str) -> None:
+        if not mid or mid in seen_text:
+            return
+        if cat and mid not in cat:
+            return
+        seen_text.add(mid)
+        text_entries.append((mid, False))
+
+    for slot in rotated:
+        if has_image:
+            # If the exact configured slug is live & supports image (or catalog unavailable and not a known dead alias), try it first
+            if slot in cat:
+                if "image" in cat[slot]:
+                    _add_vision(slot)
+            elif slot not in _OPENROUTER_VISION_ALIASES:
+                _add_vision(slot)
+            for alias in _OPENROUTER_VISION_ALIASES.get(slot, ()):
+                if not cat or alias in cat:
+                    _add_vision(alias)
+        # Always queue text equivalents too (direct for text prompts, or last-resort fallback if all vision models 429)
+        if not cat or slot in cat:
+            _add_text(slot)
+        for alias in _OPENROUTER_TEXT_ALIASES.get(slot, ()):
+            if not cat or alias in cat:
+                _add_text(alias)
+
+    # Ensure openrouter/free is always present as a safety net
+    if has_image:
+        _add_vision("openrouter/free")
+    _add_text("openrouter/free")
+
+    # Sort healthy models before cooled-down (429) ones while keeping rotated order within each tier
+    ordered_vision = [e for e in vision_entries if not _is_openrouter_cooled_down(e[0])] + [
+        e for e in vision_entries if _is_openrouter_cooled_down(e[0])
+    ]
+    ordered_text = [e for e in text_entries if not _is_openrouter_cooled_down(e[0])] + [
+        e for e in text_entries if _is_openrouter_cooled_down(e[0])
+    ]
+    return (ordered_vision + ordered_text) if has_image else ordered_text
+
+
+def _extract_openrouter_text(body: dict) -> str:
+    choices = body.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return ""
+    msg = choices[0].get("message") or {}
+    content = msg.get("content")
+    text = ""
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        parts = []
+        for part in content:
+            if isinstance(part, dict) and isinstance(part.get("text"), str):
+                parts.append(part["text"])
+            elif isinstance(part, str):
+                parts.append(part)
+        text = "\n".join(parts).strip()
+    if text:
+        # Strip reasoning <think>...</think> wrappers if a reasoning model emits them
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+    return text
+
+
+async def openrouter_chat_completion(
+    prompt: str,
+    api_key: str,
+    *,
+    image_b64: str = "",
+    text_fallback_prompt: str = "",
+    models: list[str] | None = None,
+    temperature: float = 0.85,
+    max_tokens: int = 750,
+    validator=None,
+) -> tuple[str, str]:
+    """Call OpenRouter rotating round-robin across the configured 4-model free pool with automatic failover."""
+    if not api_key:
+        raise LookupError("Chưa cấu hình khóa API OpenRouter.")
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://locket-web-wmqv.onrender.com",
+        "X-Title": "Locket Web",
+    }
+    last_err = "Không nhận được phản hồi từ OpenRouter AI."
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(22.0, connect=6.0)) as client:
+        catalog = await _refresh_openrouter_catalog(client, api_key)
+        plan = build_openrouter_plan(models, has_image=bool(image_b64), catalog=catalog)
+        for model_id, send_image in plan:
+            if send_image and image_b64:
+                content: object = [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+                ]
+            else:
+                content = text_fallback_prompt or prompt
+
+            # Disable verbose reasoning tokens by default for fast JSON captioning; retry with reasoning if endpoint requires it
+            disable_reasoning = not model_id.startswith("liquid/")
+            base_payload: dict = {
+                "model": model_id,
+                "temperature": temperature,
+                "max_tokens": max_tokens if disable_reasoning else max(1100, max_tokens),
+                "messages": [{"role": "user", "content": content}],
+            }
+            if disable_reasoning:
+                base_payload["reasoning"] = {"enabled": False}
+
+            try:
+                res = await client.post(_OPENROUTER_URL, headers=headers, json=base_payload)
+                if res.status_code == 400 and disable_reasoning and "reasoning" in (res.text or "").lower():
+                    retry_payload = dict(base_payload)
+                    retry_payload.pop("reasoning", None)
+                    retry_payload["max_tokens"] = max(1100, max_tokens)
+                    res = await client.post(_OPENROUTER_URL, headers=headers, json=retry_payload)
+            except httpx.HTTPError as exc:
+                last_err = f"OpenRouter {model_id}: {exc}"
+                _mark_openrouter_cooldown(model_id, 20.0)
+                continue
+
+            if res.status_code in (401, 402, 403):
+                raise PermissionError("Khóa API OpenRouter không hợp lệ hoặc bị từ chối quyền truy cập.")
+            if res.status_code == 429:
+                _mark_openrouter_cooldown(model_id, _OPENROUTER_COOLDOWN_SECONDS)
+                last_err = f"OpenRouter {model_id} đang bận (429), đã chuyển model dự phòng."
+                continue
+            if res.status_code in (400, 404, 408, 500, 502, 503, 504):
+                _mark_openrouter_cooldown(model_id, 30.0 if res.status_code >= 500 else 120.0)
+                last_err = f"OpenRouter {model_id} HTTP {res.status_code}"
+                continue
+            if res.status_code != 200:
+                last_err = f"OpenRouter {model_id} HTTP {res.status_code}"
+                continue
+
+            try:
+                body = res.json()
+            except Exception:
+                last_err = f"OpenRouter {model_id} trả JSON không hợp lệ."
+                continue
+
+            raw_text = _extract_openrouter_text(body)
+            if raw_text and (validator is None or validator(raw_text)):
+                log.info("OpenRouter AI succeeded with model=%s (vision=%s)", model_id, send_image)
+                return raw_text, model_id
+            last_err = f"OpenRouter {model_id} trả nội dung chưa đúng định dạng."
+
+    raise RuntimeError(last_err)
+
+
+# --------------------------------------------------------------------------- AI Smart Caption Suggestions (OpenRouter + Gemini)
 _CAPTION_TONE_META = [
     ("funny", "Hài hước"),
     ("chill", "Chill"),
@@ -1223,16 +1498,63 @@ _CAPTION_TONE_META = [
 ]
 
 
-async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") -> list[dict]:
-    """Analyze a freshly captured photo via Gemini (`gemini-flash-latest` + auto-discovery on 404)
+def _parse_caption_suggestions(raw_text: str) -> list[dict]:
+    import json
+
+    if not raw_text:
+        return []
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
+    parsed = None
+    try:
+        parsed = json.loads(cleaned)
+    except Exception:
+        m = re.search(r"\[[\s\S]*\]", cleaned)
+        if m:
+            try:
+                parsed = json.loads(m.group(0))
+            except Exception:
+                parsed = None
+    if isinstance(parsed, dict) and isinstance(parsed.get("suggestions"), list):
+        parsed = parsed["suggestions"]
+
+    out: list[dict] = []
+    if isinstance(parsed, list):
+        for idx, item in enumerate(parsed[:4]):
+            default_tone, default_label = _CAPTION_TONE_META[min(idx, len(_CAPTION_TONE_META) - 1)]
+            if isinstance(item, dict):
+                text = str(item.get("text") or item.get("caption") or "").strip().strip('"')[:90]
+                tone = str(item.get("tone") or default_tone).strip()[:20] or default_tone
+                label = str(item.get("label") or default_label).strip()[:24] or default_label
+            else:
+                text = str(item or "").strip().strip('"')[:90]
+                tone, label = default_tone, default_label
+            if text:
+                out.append({"tone": tone, "label": label, "text": text})
+    return out[:4]
+
+
+async def suggest_captions(
+    image_bytes: bytes,
+    api_key: str = "",
+    model: str = "",
+    *,
+    openrouter_key: str = "",
+    openrouter_models: list[str] | None = None,
+) -> list[dict]:
+    """Analyze a freshly captured photo via OpenRouter (4-model free round-robin) or Gemini
     and return 4 natural Vietnamese captions (hài hước, chill, dễ thương, gen Z)."""
     import base64
     import io
-    import json
     from PIL import Image, ImageOps
 
-    if not api_key:
-        raise LookupError("Chưa cấu hình khóa API Gemini trong trang Quản trị.")
+    effective_or_key = (openrouter_key or "").strip()
+    effective_gemini_key = (api_key or "").strip()
+    if effective_gemini_key.startswith("sk-or-") and not effective_or_key:
+        effective_or_key = effective_gemini_key
+        effective_gemini_key = ""
+
+    if not effective_or_key and not effective_gemini_key:
+        raise LookupError("Chưa cấu hình khóa API AI (OpenRouter hoặc Gemini) trong trang Quản trị.")
 
     try:
         img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
@@ -1253,6 +1575,47 @@ async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") ->
         '{"tone":"genz","label":"Gen Z","text":"..."}]. '
         "Mỗi caption ngắn gọn dưới 65 ký tự, tự nhiên, sát chi tiết trong ảnh và có 1 emoji phù hợp. Không giải thích thêm."
     )
+    text_fallback_prompt = (
+        "Bạn là trợ lý viết caption cho ứng dụng chia sẻ ảnh Locket bằng tiếng Việt cực kỳ tự nhiên, gần gũi như bạn thân. "
+        "Hãy viết 4 caption khoảnh khắc đời thường thật duyên dáng và trả về DUY NHẤT một mảng JSON gồm đúng 4 đối tượng: "
+        '[{"tone":"funny","label":"Hài hước","text":"..."},'
+        '{"tone":"chill","label":"Chill","text":"..."},'
+        '{"tone":"cute","label":"Dễ thương","text":"..."},'
+        '{"tone":"genz","label":"Gen Z","text":"..."}]. '
+        "Mỗi caption dưới 60 ký tự, có 1 emoji phù hợp. Không giải thích thêm."
+    )
+
+    last_err = "Không nhận được gợi ý từ AI."
+
+    # Priority 1: OpenRouter 4-model free round-robin pool
+    if effective_or_key:
+        try:
+            raw_text, _used_model = await openrouter_chat_completion(
+                prompt,
+                effective_or_key,
+                image_b64=b64_in,
+                text_fallback_prompt=text_fallback_prompt,
+                models=openrouter_models,
+                temperature=0.85,
+                max_tokens=750,
+                validator=lambda txt: bool(_parse_caption_suggestions(txt)),
+            )
+            parsed = _parse_caption_suggestions(raw_text)
+            if parsed:
+                return parsed
+            last_err = "Mô hình AI trả về định dạng chưa hợp lệ, vui lòng thử lại."
+        except PermissionError:
+            if not effective_gemini_key:
+                raise
+        except Exception as exc:
+            last_err = str(exc) or last_err
+            if not effective_gemini_key:
+                raise RuntimeError(last_err) from exc
+
+    # Priority 2 (or fallback): Google Gemini (`gemini-flash-latest` + auto-discovery on 404)
+    if not effective_gemini_key:
+        raise RuntimeError(last_err)
+
     payload = {
         "contents": [
             {
@@ -1269,11 +1632,10 @@ async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") ->
         },
     }
 
-    ck = (_gemini_key_sig(api_key), "text")
-    queue = _initial_gemini_candidates(api_key, model, need_image=False)
+    ck = (_gemini_key_sig(effective_gemini_key), "text")
+    queue = _initial_gemini_candidates(effective_gemini_key, model, need_image=False)
     tried: set[str] = set()
     discovered = False
-    last_err = "Không nhận được gợi ý từ Gemini AI."
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=6.0)) as client:
         while queue:
@@ -1284,7 +1646,7 @@ async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") ->
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent"
             res = await client.post(
                 url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                headers={"x-goog-api-key": effective_gemini_key, "Content-Type": "application/json"},
                 json=payload,
             )
             if res.status_code == 404:
@@ -1293,7 +1655,7 @@ async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") ->
                 last_err = f"Gemini model {mdl} không tồn tại (404)"
                 if not discovered:
                     discovered = True
-                    for found in await _discover_gemini_models(client, api_key, need_image=False):
+                    for found in await _discover_gemini_models(client, effective_gemini_key, need_image=False):
                         if found not in tried and found not in queue:
                             queue.append(found)
                 continue
@@ -1315,39 +1677,9 @@ async def suggest_captions(image_bytes: bytes, api_key: str, model: str = "") ->
                 if raw_text:
                     break
 
-            if not raw_text:
-                continue
-
-            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
-            parsed = None
-            try:
-                parsed = json.loads(cleaned)
-            except Exception:
-                m = re.search(r"\[[\s\S]*\]", cleaned)
-                if m:
-                    try:
-                        parsed = json.loads(m.group(0))
-                    except Exception:
-                        parsed = None
-
-            if isinstance(parsed, dict) and isinstance(parsed.get("suggestions"), list):
-                parsed = parsed["suggestions"]
-
-            if isinstance(parsed, list):
-                out: list[dict] = []
-                for idx, item in enumerate(parsed[:4]):
-                    default_tone, default_label = _CAPTION_TONE_META[min(idx, len(_CAPTION_TONE_META) - 1)]
-                    if isinstance(item, dict):
-                        text = str(item.get("text") or item.get("caption") or "").strip().strip('"')[:90]
-                        tone = str(item.get("tone") or default_tone).strip()[:20] or default_tone
-                        label = str(item.get("label") or default_label).strip()[:24] or default_label
-                    else:
-                        text = str(item or "").strip().strip('"')[:90]
-                        tone, label = default_tone, default_label
-                    if text:
-                        out.append({"tone": tone, "label": label, "text": text})
-                if out:
-                    _GEMINI_MODEL_CACHE[ck] = mdl
-                    return out[:4]
+            out = _parse_caption_suggestions(raw_text)
+            if out:
+                _GEMINI_MODEL_CACHE[ck] = mdl
+                return out
 
     raise RuntimeError(last_err)

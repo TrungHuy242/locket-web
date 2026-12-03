@@ -640,16 +640,18 @@ class AdminStore:
             cfg = copy.deepcopy(self._site_config)
             cfg["inviteOnly"] = bool(self._access.get("inviteOnly", False))
             g_key, _ = self.get_gemini_key()
+            or_key, _ = self.get_openrouter_key()
             cfg["aiLooksEnabled"] = bool(g_key) and bool(cfg["features"].get("cameraLooks", True))
+            cfg["aiCaptionEnabled"] = bool(or_key or g_key)
             return cfg
 
     def get_gemini_key(self) -> tuple[str, str]:
         with self._lock:
             stored = str(self._secrets.get("geminiApiKey") or "").strip()
-        if stored:
+        if stored and not stored.startswith("sk-or-"):
             return stored, "admin"
         env_key = os.environ.get("GEMINI_API_KEY", "").strip()
-        if env_key:
+        if env_key and not env_key.startswith("sk-or-"):
             return env_key, "env"
         return "", "none"
 
@@ -658,31 +660,96 @@ class AdminStore:
             m = str(self._secrets.get("geminiModel") or "").strip()
         return m or config.get_gemini_default_model()
 
+    def get_openrouter_key(self) -> tuple[str, str]:
+        with self._lock:
+            stored = str(self._secrets.get("openrouterApiKey") or "").strip()
+            legacy_or = str(self._secrets.get("geminiApiKey") or "").strip()
+        if stored:
+            return stored, "admin"
+        if legacy_or.startswith("sk-or-"):
+            return legacy_or, "admin"
+        env_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        if env_key:
+            return env_key, "env"
+        legacy_env = os.environ.get("GEMINI_API_KEY", "").strip()
+        if legacy_env.startswith("sk-or-"):
+            return legacy_env, "env"
+        return "", "none"
+
+    def get_openrouter_models(self) -> list[str]:
+        with self._lock:
+            saved = config.parse_model_list(self._secrets.get("openrouterModels"))
+        return saved or config.get_openrouter_default_models()
+
     def get_ai_config(self) -> dict:
         key, source = self.get_gemini_key()
+        or_key, or_source = self.get_openrouter_key()
+        or_models = self.get_openrouter_models()
         masked = f"{key[:4]}••••••••{key[-4:]}" if len(key) >= 10 else ("••••••••" if key else "")
+        or_masked = f"{or_key[:9]}••••••••{or_key[-4:]}" if len(or_key) >= 14 else ("••••••••" if or_key else "")
         return {
-            "configured": bool(key),
+            "configured": bool(or_key or key),
             "hasKey": bool(key),
             "source": source,
             "maskedKey": masked,
             "model": self.get_gemini_model(),
+            "openrouterConfigured": bool(or_key),
+            "openrouterHasKey": bool(or_key),
+            "openrouterSource": or_source,
+            "openrouterMaskedKey": or_masked,
+            "openrouterModels": or_models,
+            "provider": "openrouter" if or_key else ("gemini" if key else "none"),
         }
 
-    def set_ai_config(self, *, api_key: Optional[str] = None, model: Optional[str] = None, clear: bool = False, actor: str = "admin") -> dict:
+    def set_ai_config(
+        self,
+        *,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        clear: bool = False,
+        openrouter_api_key: Optional[str] = None,
+        openrouter_models: Optional[list[str] | str] = None,
+        clear_openrouter: bool = False,
+        actor: str = "admin",
+    ) -> dict:
         with self._lock:
             if clear:
                 self._secrets.pop("geminiApiKey", None)
             elif api_key is not None and api_key.strip():
-                self._secrets["geminiApiKey"] = api_key.strip()[:256]
+                clean_k = api_key.strip()[:256]
+                if clean_k.startswith("sk-or-"):
+                    self._secrets["openrouterApiKey"] = clean_k
+                else:
+                    self._secrets["geminiApiKey"] = clean_k
             if model is not None and model.strip():
                 clean_m = re.sub(r"[^a-zA-Z0-9._-]", "", model.strip())[:80]
                 if clean_m:
                     self._secrets["geminiModel"] = clean_m
+
+            if clear_openrouter:
+                self._secrets.pop("openrouterApiKey", None)
+            elif openrouter_api_key is not None and openrouter_api_key.strip():
+                self._secrets["openrouterApiKey"] = openrouter_api_key.strip()[:256]
+
+            if openrouter_models is not None:
+                parsed_models = [
+                    re.sub(r"[^a-zA-Z0-9._:/-]", "", m)[:120]
+                    for m in config.parse_model_list(openrouter_models)
+                ]
+                parsed_models = [m for m in parsed_models if m][:12]
+                if parsed_models:
+                    self._secrets["openrouterModels"] = parsed_models
+                else:
+                    self._secrets.pop("openrouterModels", None)
+
             _atomic_write_json(self._secrets_path(), self._secrets)
             state_sync.mark_dirty(urgent=True)
             res = self.get_ai_config()
-        self.append_audit(actor, "ai.config", detail="cleared" if clear else f"configured={res['configured']}, model={res['model']}")
+        self.append_audit(
+            actor,
+            "ai.config",
+            detail=f"provider={res['provider']}, openrouter={res['openrouterConfigured']}, gemini={res['hasKey']}, or_models={len(res['openrouterModels'])}",
+        )
         return res
 
     def is_maintenance(self) -> bool:
