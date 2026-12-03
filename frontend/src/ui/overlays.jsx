@@ -200,9 +200,10 @@ function Popover({ item }) {
     const width = el.offsetWidth;
     let left = item.align === 'center' ? r.left + r.width / 2 - width / 2 : r.right - width;
     left = Math.max(10, Math.min(left, window.innerWidth - width - 10));
+    const vh = window.visualViewport?.height || window.innerHeight;
     setPos(item.above
-      ? { left, bottom: window.innerHeight - r.top + 8, transformOrigin: 'bottom center' }
-      : { left, top: r.bottom + 8 });
+      ? { left, bottom: window.innerHeight - r.top + 8, maxHeight: Math.max(160, Math.min(380, Math.floor(r.top - 24))), transformOrigin: 'bottom center' }
+      : { left, top: r.bottom + 8, maxHeight: Math.max(160, Math.min(380, Math.floor(vh - r.bottom - 24))) });
   }, [item]);
   return (
     <>

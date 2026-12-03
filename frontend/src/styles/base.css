@@ -286,10 +286,12 @@ html.kbd-open .home[data-mode="preview"] .cam-controls[data-when="preview"] {
 .toast-text { min-width: 0; overflow-wrap: anywhere; }
 
 .popover {
-  position: absolute; z-index: 60; min-width: 220px; max-height: 340px; overflow-y: auto;
+  position: absolute; z-index: 70; min-width: 220px; max-height: 360px;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; touch-action: pan-y;
   border-radius: 18px; background: var(--popover-bg); color: var(--label); box-shadow: var(--shadow);
   transform-origin: top center; transform: scale(.82); opacity: 0;
-  transition: transform .28s var(--ease-spring), opacity .18s; scrollbar-width: none;
+  transition: transform .28s var(--ease-spring), opacity .18s; scrollbar-width: thin;
 }
 .popover.in { transform: scale(1); opacity: 1; }
 .popover button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; font-size: 16px; font-weight: 800; text-align: left; }

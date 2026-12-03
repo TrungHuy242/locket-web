@@ -607,7 +607,14 @@ h1, .profile-head h1, .auth-form h1, .maint-card h1, .brand {
   max-width: calc(100vw - 16px);
 }
 .popover {
+  z-index: 70;
   max-width: calc(100vw - 20px);
+  max-height: min(380px, calc(var(--vvh, 100dvh) - var(--sat) - var(--sab) - 92px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
   border-radius: 16px;
   border: 0.5px solid var(--ios-separator);
   backdrop-filter: blur(24px) saturate(1.6);
