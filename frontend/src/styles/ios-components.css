@@ -1,0 +1,803 @@
+/* ==========================================================================
+ * iOS Design System & Mobile-First Component Polish — Locket Web
+ * Loaded last so unified Apple SF Pro typography, OLED dark surfaces,
+ * Lucide icon optical alignment, >=44px touch targets, layered radii,
+ * subtle 150-250ms iOS transitions, and 6-viewport iPhone responsiveness
+ * apply consistently across every screen, modal, and sheet.
+ * ========================================================================== */
+
+/* ---------- 1. Apple iOS System Typography & Base Legibility ---------- */
+html, body {
+  font-family: var(--font);
+  font-weight: var(--fw-regular);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+h1, .profile-head h1, .auth-form h1, .maint-card h1, .brand {
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+}
+
+.tagline {
+  font-family: var(--font);
+  font-weight: var(--fw-medium);
+  letter-spacing: -0.014em;
+  line-height: 1.38;
+  color: var(--ios-text-secondary);
+}
+
+.navbar h2, .sheet-title, .cam-title, .history-head h2, .gold-sheet-head h2 {
+  font-family: var(--font-display);
+  font-weight: var(--fw-bold);
+  font-size: var(--fs-page-title);
+  letter-spacing: -0.022em;
+  line-height: 1.24;
+}
+
+.mem-head, .section-label, .ios-sec-muted, .nt-section h3, .booth-group h4 {
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+}
+
+.btn, .pill, .chip, .link-btn, .ios-gold-link, .seg button, .booth-tabs button {
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.01em;
+}
+
+.cell, .conv b, .person .who, .viewer-row, .moment-meta, .peer-title, .activity, .history-btn {
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+}
+
+.cell .sub, .conv p, .person .who small, .viewer-row small, .sheet-sub,
+.empty span, .auth-hint, .auth-note, .footnote, .nt-note, .fp-note {
+  font-weight: var(--fw-regular);
+  line-height: 1.42;
+}
+
+.thread .stamp, .thread .seen, .conv b span, .moment-meta .ago, .mem-head small {
+  font-size: var(--fs-time);
+  font-weight: var(--fw-medium);
+}
+
+.caption-pill, .caption-edit, .vf-btn.vf-tr, .vf-recover-overlay b, .vf-msg b, .badge, .lgb-body b, .mem-entry b,
+.ct-head h3, .ct-sec-label, .ct-mode-card span, .ct-timer-title b, .ct-date-txt b, .ct-timer-btn,
+.ios-sec-title, .ios-new-txt, .iwc-btn, .lgb-status-tag, .pq-label, .settings-sec-head, .peer-name small,
+.gold-sheet-head h2, .lgm-title, .lgm-perk-body b, .lgm-cta {
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.012em;
+}
+.ct-head h3, .ios-sec-title, .settings-sec-head, .lgm-title {
+  font-weight: var(--fw-bold);
+}
+
+/* Prevent hidden floating docks from intercepting taps on active views */
+.home[data-view="feed"] .camera-dock,
+.home[data-view="feed"] .camera-dock *,
+.home[data-mode="preview"] .camera-dock,
+.home[data-mode="preview"] .camera-dock *,
+.home[data-view="camera"] .feedbar,
+.home[data-view="camera"] .feedbar * {
+  pointer-events: none !important;
+  visibility: hidden;
+}
+
+/* ---------- 2. Unified Lucide Icon Optical Alignment ---------- */
+.app-icon {
+  display: block;
+  flex: none;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.caption-pill .rate,
+.caption-edit .rate,
+.comment-head .to,
+.ctp-gold-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vf-exp-sun {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ios-accent);
+}
+
+/* Keep Gold Heart Avatar Badges strictly isolated from any global SVG sizing */
+.avatar .avatar-gold-seal > svg,
+.gold-badge-mark > svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+}
+
+/* ---------- 3. iOS Buttons, Touch Targets (>=44x44px) & Micro-Interactions ---------- */
+.pressable, .btn, .icon-btn, .pill, .chip, .dock-tab, .dock-circle, .vf-btn,
+.topbar-circle, .cam-side, .mem-tile, .conv, .cell, .app {
+  transition-timing-function: var(--ease-ios);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pressable {
+  transition: transform var(--dur-fast) var(--ease-ios), opacity var(--dur-fast) ease;
+}
+.pressable:active {
+  transform: scale(0.95);
+  opacity: 0.84;
+}
+
+.btn {
+  min-height: 44px;
+  border-radius: var(--r-pill);
+  transition: transform var(--dur-fast) var(--ease-ios), background-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.btn-sm {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: var(--fs-secondary);
+}
+.btn:active {
+  transform: scale(0.96);
+}
+
+.icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-circle);
+  background: var(--ios-surface-secondary);
+  transition: transform var(--dur-fast) var(--ease-ios), background-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
+}
+.icon-btn:active {
+  transform: scale(0.91);
+}
+
+/* Visually compact buttons keep a full >=44x44px invisible tap hitbox on touch screens */
+.icon-btn.sm,
+.person .x,
+.composer .attach,
+.composer .send,
+.reply .quick button,
+.reply .send,
+.mem-tools .search .x,
+.chat-tools .search .x,
+.site-banner-x,
+.rb-close {
+  position: relative;
+}
+.icon-btn.sm::after,
+.person .x::after,
+.composer .attach::after,
+.composer .send::after,
+.mem-tools .search .x::after,
+.chat-tools .search .x::after,
+.rb-close::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.person .x {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-circle);
+  display: grid;
+  place-items: center;
+  color: var(--ios-text-secondary);
+  transition: background-color var(--dur-fast) ease, transform var(--dur-fast) var(--ease-ios);
+}
+.person .x:active {
+  background: var(--ios-surface-secondary);
+  transform: scale(0.9);
+}
+
+/* ---------- 4. Layered Radii & Inset Grouped Lists (Profile / Settings / Friends) ---------- */
+.group {
+  border-radius: var(--r-card);
+  background: var(--ios-surface);
+  border: 0.5px solid var(--ios-separator);
+  overflow: hidden;
+}
+.group > .cell + .cell {
+  border-top: 0.5px solid var(--ios-separator);
+}
+.cell {
+  min-height: 52px;
+  padding: 11px 14px;
+  gap: 12px;
+  transition: background-color var(--dur-fast) ease;
+}
+.cell .ic {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.search {
+  height: 44px;
+  border-radius: var(--r-ctrl);
+  background: var(--ios-surface-secondary);
+  border: 0.5px solid var(--ios-separator);
+  padding: 0 12px;
+  gap: 8px;
+}
+.search input {
+  font-size: 16px; /* >=16px prevents unwanted iOS Safari auto-zoom on focus */
+  font-weight: var(--fw-regular);
+}
+
+.field {
+  height: 54px;
+  border-radius: 16px;
+  background: var(--ios-surface);
+  border: 0.5px solid var(--ios-separator);
+}
+.field input {
+  font-size: 17px;
+  font-weight: var(--fw-medium);
+}
+
+/* ---------- 5. Unified iOS Empty / Error States ---------- */
+.ios-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--sp-2);
+  padding: var(--sp-8) var(--sp-5);
+  max-width: 320px;
+  margin: 0 auto;
+}
+.ios-empty-state .state-ic {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-circle);
+  background: var(--ios-surface);
+  border: 0.5px solid var(--ios-separator);
+  color: var(--ios-text-secondary);
+  display: grid;
+  place-items: center;
+  margin-bottom: var(--sp-1);
+}
+.ios-empty-state .state-ic.error {
+  background: var(--danger-soft);
+  border-color: rgba(255, 69, 58, 0.25);
+  color: var(--danger);
+}
+.ios-empty-state b {
+  font-size: 17px;
+  font-weight: var(--fw-semibold);
+  color: var(--ios-text-primary);
+}
+.ios-empty-state span {
+  font-size: var(--fs-secondary);
+  color: var(--ios-text-secondary);
+  line-height: 1.45;
+}
+.ios-empty-state .btn {
+  margin-top: var(--sp-2);
+}
+
+/* ---------- 6. Home / Camera / Feed — Pixel-Precise iPhone Proportions ---------- */
+.topbar {
+  padding: 0 var(--sp-4);
+  height: 52px;
+}
+.topbar-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-circle);
+  background: rgba(28, 28, 30, 0.78);
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+}
+.topbar .pill {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: var(--r-pill);
+  font-size: 15px;
+  font-weight: var(--fw-semibold);
+  background: rgba(28, 28, 30, 0.78);
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  gap: 7px;
+  max-width: calc(100vw - 136px);
+}
+.topbar .pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewfinder .vf-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-circle);
+  background: rgba(20, 20, 22, 0.58);
+  border: 0.5px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+}
+
+.dock-pill {
+  height: 56px;
+  padding: 5px 7px;
+  border-radius: 28px;
+  background: rgba(28, 28, 30, 0.84);
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
+}
+.dock-tab {
+  min-width: 56px;
+  height: 44px;
+  border-radius: 22px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.dock-tab.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+.dock-circle {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--r-circle);
+  background: rgba(28, 28, 30, 0.82);
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(20px) saturate(1.5);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+}
+
+.shutter {
+  width: 84px;
+  height: 84px;
+  border-radius: var(--r-circle);
+  box-shadow: inset 0 0 0 4px var(--cam-shutter-ring, var(--ios-accent)), var(--cam-shutter-glow, none);
+}
+.shutter::before {
+  width: 68px;
+  height: 68px;
+  border-radius: var(--r-circle);
+  background: #FFFFFF;
+}
+.send-btn {
+  width: 84px;
+  height: 84px;
+  border-radius: var(--r-circle);
+  background: var(--ios-surface-secondary);
+  border: 1px solid var(--ios-separator);
+}
+.send-btn:active {
+  background: var(--ios-accent);
+  color: #111111;
+}
+
+.history-btn {
+  font-size: 15px;
+  font-weight: var(--fw-semibold);
+  gap: 1px;
+}
+
+.moment-media img,
+.mem-tile img,
+.grid img,
+.history-grid img {
+  object-fit: cover;
+  transition: opacity var(--dur-base) ease;
+}
+
+.reply {
+  height: 46px;
+  border-radius: 23px;
+  background: rgba(44, 44, 46, 0.86);
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+.reply input {
+  font-size: 16px;
+  font-weight: var(--fw-regular);
+}
+
+/* ---------- 7. Memories — iOS Calendar/Grid & Video Indicator ---------- */
+.mem-tools {
+  background: rgba(0, 0, 0, 0.86);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border-bottom: 0.5px solid var(--line);
+}
+:root[data-theme="light"] .mem-tools {
+  background: rgba(242, 242, 247, 0.88);
+}
+.seg {
+  padding: 3px;
+  border-radius: var(--r-ctrl);
+  background: var(--ios-surface-secondary);
+}
+.seg button {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.mem-row .chip {
+  min-height: 36px;
+  border-radius: var(--r-pill);
+  font-size: 13.5px;
+}
+.mem-tile {
+  border-radius: 16px;
+}
+.mem-grid.month .mem-tile,
+.mem-grid.year .mem-tile {
+  border-radius: 12px;
+}
+.mem-tile .vid {
+  width: 26px;
+  height: 26px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 0.5px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #FFFFFF;
+}
+.mem-entry {
+  border-radius: var(--r-card);
+  border: 0.5px solid var(--ios-separator);
+}
+.mem-otd {
+  border-radius: var(--r-card);
+  border: 0.5px solid var(--ios-separator);
+}
+.mem-select-bar {
+  max-width: calc(100vw - 24px);
+  border-radius: var(--r-pill);
+}
+
+/* ---------- 8. Friends — Uncluttered iOS Rows & Responsive Invite Grid ---------- */
+.friends .apps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+}
+.friends .app {
+  width: auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+}
+.friends .app i {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-circle);
+  background: var(--ios-surface-secondary);
+  border: 0.5px solid var(--ios-separator);
+}
+.friends .person {
+  min-height: 62px;
+  padding: 8px 4px;
+  border-bottom: 0.5px solid var(--line);
+}
+.friends .person:last-of-type {
+  border-bottom: 0;
+}
+.lookup-result {
+  border-radius: var(--r-card);
+  border: 0.5px solid var(--ios-separator);
+}
+
+/* ---------- 9. Chat — Natural iOS Bubbles & Keyboard-Safe Composer ---------- */
+.conv {
+  min-height: 70px;
+  padding: 10px 8px;
+  border-radius: 14px;
+  transition: background-color var(--dur-fast) ease;
+}
+.conv .avatar {
+  --s: 52px;
+}
+.bubble {
+  padding: 9px 14px;
+  border-radius: 20px;
+  font-size: 15.5px;
+  font-weight: var(--fw-regular);
+  line-height: 1.38;
+}
+.msg-row.end .msg:not(.mine) .bubble {
+  border-bottom-left-radius: 6px;
+}
+.msg-row.end .msg.mine .bubble {
+  border-bottom-right-radius: 6px;
+}
+.composer {
+  padding: 8px 12px calc(var(--sab) + 6px);
+  background: var(--bg);
+  border-top: 0.5px solid var(--line);
+}
+.composer form {
+  min-height: 46px;
+  border-radius: 23px;
+  background: var(--ios-surface-secondary);
+  border: 0.5px solid var(--ios-separator);
+  padding: 0 5px 0 8px;
+  gap: 2px;
+}
+.composer input {
+  font-size: 16px;
+  font-weight: var(--fw-regular);
+  height: 44px;
+  padding: 0 6px;
+}
+.composer .attach {
+  width: 38px;
+  height: 38px;
+  margin-left: 0;
+  color: var(--ios-text-secondary);
+}
+.composer .send {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  background: var(--ios-accent);
+  color: #111111;
+}
+
+/* ---------- 10. Profile — Minimalist iOS Aesthetic (Not a Dashboard) ---------- */
+.profile-head .avatar {
+  --s: 104px;
+}
+.profile-head h1 {
+  font-size: 24px;
+  margin-top: 12px;
+}
+.profile-head .handle {
+  font-size: 14px;
+  font-weight: var(--fw-medium);
+  color: var(--ios-text-secondary);
+}
+
+/* ---------- 11. Photobooth — Clean iOS Studio Controls & 44px Hitboxes ---------- */
+.booth-bar button {
+  min-height: 36px;
+  border-radius: var(--r-pill);
+  font-weight: var(--fw-semibold);
+}
+.booth-panel {
+  background: var(--ios-surface);
+  border-top: 0.5px solid var(--ios-separator);
+  border-radius: 26px 26px 0 0;
+}
+.booth-tabs button {
+  min-height: 38px;
+  border-radius: var(--r-pill);
+}
+.booth-actions .btn {
+  min-height: 44px;
+}
+
+/* ---------- 12. Overlays, Bottom Sheets, Alerts & Popovers Inside Viewport ---------- */
+.sheet {
+  border-radius: 28px 28px 0 0;
+  background: var(--bg-elevated);
+  border-top: 0.5px solid var(--ios-separator);
+  max-height: calc(var(--vvh, 100dvh) - var(--sat) - 8px);
+}
+.alert {
+  width: min(290px, calc(100vw - 32px));
+  border-radius: 16px;
+}
+.actions {
+  max-width: calc(100vw - 16px);
+}
+.popover {
+  max-width: calc(100vw - 20px);
+  border-radius: 16px;
+  border: 0.5px solid var(--ios-separator);
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+}
+.toast {
+  border-radius: var(--r-pill);
+  border: 0.5px solid var(--ios-separator);
+  font-size: 14px;
+  font-weight: var(--fw-semibold);
+}
+
+/* ---------- 13. Mobile-First Responsive Rules Across ALL 6 iPhone Viewports ---------- */
+/* Covers: 320x568, 375x812, 390x844, 393x852, 402x874, 430x932 */
+@media (max-width: 768px) {
+  .home {
+    --vf: min(calc(100cqw - 16px), calc(100cqh - var(--sat) - var(--sab) - 252px));
+    --vf-top: calc(var(--sat) + 52px + clamp(6px, 2.2cqh, 22px));
+  }
+  .viewfinder, .moment-media {
+    border-radius: clamp(32px, calc(var(--vf) * 0.145), 54px);
+  }
+  .page-camera .cam-controls[data-when="capture"] {
+    margin-top: clamp(12px, 2.8cqh, 30px);
+  }
+  .page-camera .history-btn {
+    margin-top: auto;
+    margin-bottom: calc(var(--sab) + 74px);
+  }
+  .camera-dock {
+    bottom: calc(var(--sab) + 8px);
+  }
+  .view.ios-card-sheet {
+    border-radius: 28px 28px 0 0;
+  }
+}
+
+/* Compact iPhone screens (320x568 iPhone SE 1st gen & <=360px widths / <=650px heights) */
+@media (max-width: 360px), (max-height: 650px) {
+  .home {
+    --vf: min(calc(100cqw - 20px), calc(100cqh - var(--sat) - var(--sab) - 266px));
+    --vf-top: calc(var(--sat) + 50px + 4px);
+  }
+  .topbar {
+    height: 48px;
+    padding: 0 10px;
+  }
+  .topbar .pill {
+    height: 40px;
+    padding: 0 12px;
+    font-size: 14px;
+    max-width: calc(100vw - 116px);
+  }
+  .topbar-circle, .topbar .avatar {
+    width: 40px;
+    height: 40px;
+    --s: 40px;
+  }
+  .viewfinder .vf-btn {
+    width: 38px;
+    height: 38px;
+  }
+  .viewfinder .vf-btn.vf-tl { top: 12px; left: 12px; }
+  .viewfinder .vf-btn.vf-tr { top: 12px; right: 12px; }
+  .viewfinder .vf-btn.vf-bl { bottom: 12px; left: 12px; }
+  .viewfinder .vf-btn.vf-br { bottom: 12px; right: 12px; }
+  .page-camera .cam-controls[data-when="capture"],
+  .page-camera .cam-controls[data-when="preview"] {
+    margin-top: 10px;
+    gap: 24px;
+  }
+  .shutter, .send-btn {
+    width: 74px;
+    height: 74px;
+  }
+  .shutter::before {
+    width: 60px;
+    height: 60px;
+  }
+  .page-camera .history-btn {
+    margin-bottom: calc(var(--sab) + 64px);
+    font-size: 14px;
+  }
+  .camera-dock {
+    bottom: calc(var(--sab) + 6px);
+  }
+  .dock-pill {
+    height: 50px;
+    padding: 4px 6px;
+  }
+  .dock-tab {
+    min-width: 50px;
+    height: 42px;
+  }
+  .dock-circle {
+    width: 44px;
+    height: 44px;
+  }
+  .feednav {
+    height: 52px;
+    margin-top: 6px;
+  }
+  .feedbar {
+    padding: 0 10px calc(var(--sab) + 4px);
+  }
+  .moment-meta {
+    margin-top: 8px;
+    font-size: 15px;
+  }
+  .recipients {
+    padding: 4px 12px 6px;
+    gap: 10px;
+  }
+  .recipient {
+    width: 56px;
+  }
+  .recipient .avatar {
+    --s: 44px;
+  }
+  .navbar h2 {
+    left: 56px;
+    right: 56px;
+    font-size: 17px;
+  }
+  .peer-title {
+    left: 52px;
+    right: 52px;
+    font-size: 16px;
+  }
+  .composer {
+    padding: 6px 8px calc(var(--sab) + 4px);
+  }
+  .composer form {
+    padding: 0 4px 0 6px;
+  }
+  .composer .attach {
+    width: 34px;
+    height: 34px;
+  }
+  .welcome-brand .brand {
+    font-size: 38px;
+  }
+  .tagline {
+    font-size: 17px;
+  }
+  .welcome .btn {
+    min-width: 220px;
+  }
+  .profile-head .avatar {
+    --s: 88px;
+  }
+  .profile-head h1 {
+    font-size: 21px;
+  }
+  .friends .app i {
+    width: 46px;
+    height: 46px;
+  }
+  .mem-row .chip {
+    padding: 5px 10px;
+    font-size: 12.5px;
+  }
+  .seg button {
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .booth-actions {
+    gap: 6px;
+    padding: 8px 10px 0;
+  }
+  .booth-actions .btn {
+    font-size: 12.5px;
+    padding: 0 8px;
+  }
+}
+
+/* Guarantee zero horizontal overflow on view-scroll & auth screens */
+.view, .view-scroll, .auth, .auth-step, .home, .page {
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+}
+
+/* Virtual keyboard active state on Chat & Camera Caption */
+html.kbd-open .composer {
+  padding-bottom: 8px;
+}
+html.kbd-open .feedbar {
+  padding-bottom: 6px;
+}
+html.kbd-open .camera-dock {
+  display: none;
+}

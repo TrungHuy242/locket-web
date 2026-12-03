@@ -1,6 +1,6 @@
 // A moment's caption, rendered from the overlay Locket sent: text, icon (emoji / SF Symbol /
 // album art), colours, background image, and for music captions a tappable preview clip.
-import { SYMBOLS, SymbolIcon } from '../lib/icons.jsx';
+import { Icon, SYMBOLS, SymbolIcon } from '../lib/icons.jsx';
 import { isColored, overlayStyle, safeColor, thumb } from '../lib/format.js';
 
 function OverlayIcon({ icon }) {
@@ -24,7 +24,7 @@ export function CaptionPill({ overlay, playing = false, onPlay }) {
   const inner = (
     <>
       <OverlayIcon icon={overlay.icon} />
-      {typeof overlay.rating === 'number' ? <span className="rate">★ {overlay.rating}</span> : null}
+      {typeof overlay.rating === 'number' ? <span className="rate"><Icon name="starFill" size={13} /> {overlay.rating}</span> : null}
       <span className="txt">{text}</span>
     </>
   );

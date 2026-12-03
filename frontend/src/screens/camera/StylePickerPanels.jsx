@@ -36,23 +36,22 @@ const PLACE_ICONS = [
 ];
 const CAT_EMOJI = { cafe: '☕', food: '🍜', shop: '🛍️', school: '🎓', park: '🌿', landmark: '✨' };
 
-// list icons (Maps-style: white glyph on a coloured circle)
+// list icons (Maps-style: crisp Lucide glyph on a coloured circle)
 const CAT_ICON = {
-  cafe: { c: '#B07D4F', d: '<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M16 10.500h1.500a2.500 2.500 0 0 1 0 5H16"/><path d="M8 3.500c-.8 1 .8 2 0 3M12 3.500c-.8 1 .8 2 0 3"/>' },
-  food: { c: '#FF9500', d: '<path d="M3 11.500h18a9 9 0 0 1-18 0z"/><path d="M14 3.500 9.500 10M19.500 4.500 13.500 10"/>' },
-  shop: { c: '#FF375F', d: '<path d="M5 8h14l-1.200 12H6.200z"/><path d="M9 8V6.500a3 3 0 0 1 6 0V8"/>' },
-  school: { c: '#0A84FF', d: '<path d="M2 9.500 12 4.500l10 5-10 5z"/><path d="M6 11.500v4.500c3.200 2.400 8.800 2.400 12 0v-4.500"/>' },
-  park: { c: '#30B158', d: '<path d="M12 21v-6"/><path d="M12 3a6 6 0 0 1 0 12 6 6 0 0 1 0-12z"/>' },
-  landmark: { c: '#AF52DE', d: '<path d="M3 20.500h18M5.500 20V10.500M10 20V10.500M14 20V10.500M18.500 20V10.500M2.500 10 12 4.500 21.500 10z"/>' },
-  city: { c: '#8E8E93', d: '<path d="M3 21V9l6-3v15M9 21V3.500l8 4V21M21 21H2M12.500 10h1.500M12.500 14h1.500M12.500 18h1.500"/>' },
+  cafe: { c: '#B07D4F', icon: 'catCafe' },
+  food: { c: '#FF9500', icon: 'catFood' },
+  shop: { c: '#FF375F', icon: 'catShop' },
+  school: { c: '#0A84FF', icon: 'catSchool' },
+  park: { c: '#30B158', icon: 'catPark' },
+  landmark: { c: '#AF52DE', icon: 'catLandmark' },
+  city: { c: '#8E8E93', icon: 'catCity' },
 };
 function CatIcon({ cat }) {
   const it = CAT_ICON[cat];
   if (!it) return <span className="cat" style={{ background: '#FF453A' }}><SymbolIcon name="location.fill" /></span>;
   return (
     <span className="cat" style={{ background: it.c }}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-        dangerouslySetInnerHTML={{ __html: it.d }} />
+      <Icon name={it.icon} size={15} strokeWidth={2} />
     </span>
   );
 }

@@ -671,7 +671,11 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
           );
         })}
         {receipt ? <div className="seen">{receipt}{lastMine ? ` · ${clock(lastMine.createdAt)}` : ''}</div> : null}
-        {status === 'ready' && !all.length ? <div className="empty" style={{ marginTop: 'auto' }}><b>{peer.name}</b>Gửi lời chào đầu tiên.</div> : null}
+        {status === 'ready' && !all.length ? (
+          <div style={{ marginTop: 'auto' }}>
+            <StateView icon="chat" title={peer.name} text="Gửi lời chào hoặc khoảnh khắc đầu tiên." />
+          </div>
+        ) : null}
       </div>
       <div className="composer">
         {replyTo ? (
@@ -695,7 +699,7 @@ export function Thread({ peer, onBack, onChange = () => {}, embedded = false }) 
             disabled={sendingPhoto}
             onClick={() => galleryRef.current?.click()}
           >
-            <Icon name="gallery" />
+            <Icon name="imagePlus" />
           </button>
           <input ref={galleryRef} type="file" accept="image/*" hidden onChange={onGalleryFile} />
           <button type="button" className="attach" aria-label="Gửi khoảnh khắc đã đăng" title="Gửi khoảnh khắc đã đăng" onClick={pickMoment}>

@@ -217,101 +217,21 @@ export function GoldHeart3D({ size = 36 }) {
   );
 }
 
-// Cohesive rounded metallic gold vector icons for the 8 official Locket Gold perks
-function GoldPerkIcon({ kind }) {
-  const uid = useId();
-  const gid = `gpi-${kind}-${uid}`;
-  const def = (
-    <defs>
-      <linearGradient id={gid} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#FFF0AD" />
-        <stop offset="52%" stopColor="#F5B841" />
-        <stop offset="100%" stopColor="#C98515" />
-      </linearGradient>
-    </defs>
-  );
+// Cohesive Lucide icons for the 8 official Locket Gold perks
+const GOLD_PERK_ICON_MAP = {
+  badge: 'goldSeal',
+  themes: 'camera',
+  icons: 'grid',
+  streak: 'flame',
+  video: 'video',
+  roll: 'gallery',
+  friends: 'people',
+  noads: 'ban',
+};
 
-  switch (kind) {
-    case 'badge':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <circle cx="12" cy="12" r="9.5" fill={`url(#${gid})`} />
-          <path
-            d="M12 16.6c-.32 0-.62-.12-.86-.34-2.25-2-4.34-3.82-4.34-6.22 0-1.8 1.38-3.18 3.12-3.18.9 0 1.68.4 2.08 1.04.4-.64 1.18-1.04 2.08-1.04 1.74 0 3.12 1.38 3.12 3.18 0 2.4-2.09 4.22-4.34 6.22-.24.22-.54.34-.86.34z"
-            fill="#1A1200"
-          />
-        </svg>
-      );
-    case 'themes':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <rect x="3" y="6.5" width="18" height="13" rx="4" stroke={`url(#${gid})`} strokeWidth="2.1" />
-          <path d="M8.5 6.5l1.4-2.2h4.2l1.4 2.2" stroke={`url(#${gid})`} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          <circle cx="12" cy="13" r="3.4" stroke={`url(#${gid})`} strokeWidth="2" />
-          <path d="M18 3.2l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z" fill="#FFE484" />
-        </svg>
-      );
-    case 'icons':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <rect x="3.5" y="3.5" width="7.2" height="7.2" rx="2.2" fill={`url(#${gid})`} />
-          <rect x="13.3" y="3.5" width="7.2" height="7.2" rx="2.2" stroke={`url(#${gid})`} strokeWidth="1.9" />
-          <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="2.2" stroke={`url(#${gid})`} strokeWidth="1.9" />
-          <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="2.2" fill={`url(#${gid})`} opacity="0.65" />
-        </svg>
-      );
-    case 'streak':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <path
-            d="M12.8 2.8c1.1 2.7 4.4 4.4 4.8 8.3.4 3.9-2.2 7.5-5.8 7.5-3.4 0-6-2.8-5.8-6.4.1-2.1 1-4.1 2.5-5.6-.1 1.2.4 2.2 1.2 2.9.6-3 2.3-4.9 3.1-6.7z"
-            fill={`url(#${gid})`}
-          />
-          <path d="M12 18.6c-1.4 0-2.5-1.1-2.5-2.5 0-1.5 1.1-2.6 2.5-3.8 1.4 1.2 2.5 2.3 2.5 3.8 0 1.4-1.1 2.5-2.5 2.5z" fill="#1A1200" opacity="0.55" />
-        </svg>
-      );
-    case 'video':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <rect x="2.8" y="6" width="13.4" height="12" rx="3.4" stroke={`url(#${gid})`} strokeWidth="2.1" />
-          <path d="M16.2 10.2l4.8-2.6v8.8l-4.8-2.6v-3.6z" fill={`url(#${gid})`} />
-          <circle cx="7.4" cy="10.4" r="1.4" fill="#FFE484" />
-        </svg>
-      );
-    case 'roll':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <rect x="3.2" y="4.2" width="17.6" height="15.6" rx="3.6" stroke={`url(#${gid})`} strokeWidth="2" />
-          <circle cx="8.6" cy="9.4" r="1.7" fill={`url(#${gid})`} />
-          <path d="M4.2 16.4l4.5-4.4 3.4 3.2 2.8-2.6 4.9 4.5" stroke={`url(#${gid})`} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'friends':
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <circle cx="9.2" cy="8.4" r="3.4" fill={`url(#${gid})`} />
-          <path d="M3.2 18.8c.4-3 2.8-5 6-5s5.6 2 6 5" stroke={`url(#${gid})`} strokeWidth="2.1" strokeLinecap="round" />
-          <circle cx="16.8" cy="9.6" r="2.5" stroke={`url(#${gid})`} strokeWidth="1.9" />
-          <path d="M16.8 14.4c2.1.2 3.8 1.7 4.2 4.1" stroke={`url(#${gid})`} strokeWidth="1.9" strokeLinecap="round" />
-        </svg>
-      );
-    case 'noads':
-    default:
-      return (
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-          {def}
-          <circle cx="12" cy="12" r="8.8" stroke={`url(#${gid})`} strokeWidth="2.2" />
-          <path d="M6.2 6.2l11.6 11.6" stroke={`url(#${gid})`} strokeWidth="2.2" strokeLinecap="round" />
-        </svg>
-      );
-  }
+function GoldPerkIcon({ kind }) {
+  const name = GOLD_PERK_ICON_MAP[kind] || 'ban';
+  return <Icon name={name} size={21} strokeWidth={1.9} color="#FFD84D" />;
 }
 
 const OFFICIAL_GOLD_PERKS = [
@@ -945,7 +865,7 @@ function ThemeViewfinderContent({ theme, photos, editionDate }) {
           <img src={p0} alt="" />
         </div>
         <div className="ctp-gold-caption">
-          <i>✦ LOCKET GOLD ✦</i>
+          <i className="ctp-gold-brand"><Icon name="sparkles" size={11} /> LOCKET GOLD</i>
           <small>{editionDate}</small>
         </div>
       </div>

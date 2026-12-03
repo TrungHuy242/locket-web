@@ -2,6 +2,7 @@
 // so every screen looks and behaves the same (see styles/base.css for the visuals).
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../lib/icons.jsx';
+import { EmptyState } from '../components/common/EmptyState.jsx';
 
 export function Spinner({ size, dark = false, className = '' }) {
   return <span className={`spinner ${size || ''} ${dark ? 'dark' : ''} ${className}`} role="progressbar" aria-label="Đang tải" />;
@@ -88,14 +89,7 @@ export function SkeletonBubbles({ count = 8 }) {
   );
 }
 
-// Empty or error state: icon, title, short text and an optional action.
+// Empty or error state: icon, title, short text and an optional action (delegates to common EmptyState).
 export function StateView({ icon = 'info', tone, title, text, action, onAction }) {
-  return (
-    <div className="empty">
-      <span className={`state-ic ${tone || ''}`}><Icon name={icon} /></span>
-      {title ? <b>{title}</b> : null}
-      {text ? <span>{text}</span> : null}
-      {action ? <Button variant={tone === 'error' ? 'secondary' : 'tinted'} size="sm" onClick={onAction}>{action}</Button> : null}
-    </div>
-  );
+  return <EmptyState icon={icon} tone={tone} title={title} text={text} action={action} onAction={onAction} />;
 }

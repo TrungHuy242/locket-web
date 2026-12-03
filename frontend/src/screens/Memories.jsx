@@ -89,10 +89,11 @@ export function Memories({ view }) {
     api.memories({ ...filters, limit: PAGE })
       .then((d) => {
         if (id !== reqId.current) return;
-        const nextState = { status: 'ready', error: '', total: d.total, cursor: d.nextCursor, facets: d.facets, historyTotal: d.historyTotal, loadingMore: false };
-        setItems(d.moments);
+        const list = Array.isArray(d?.moments) ? d.moments : [];
+        const nextState = { status: 'ready', error: '', total: d?.total ?? list.length, cursor: d?.nextCursor ?? null, facets: d?.facets ?? null, historyTotal: d?.historyTotal ?? list.length, loadingMore: false };
+        setItems(list);
         setState(nextState);
-        if (isUnfiltered) appStore.set({ memoriesCache: { items: d.moments, state: nextState } });
+        if (isUnfiltered) appStore.set({ memoriesCache: { items: list, state: nextState } });
         if (!silentSwr) scrollRef.current?.scrollTo({ top: 0 });
       })
       .catch((err) => {
@@ -110,9 +111,10 @@ export function Memories({ view }) {
     try {
       const d = await api.memories({ ...filters, before: s.cursor, limit: PAGE });
       if (id !== reqId.current) return;
+      const more = Array.isArray(d?.moments) ? d.moments : [];
       setItems((list) => {
         const seen = new Set(list.map((m) => m.id));
-        return [...list, ...d.moments.filter((m) => !seen.has(m.id))];
+        return [...list, ...more.filter((m) => !seen.has(m.id))];
       });
       setState((x) => ({ ...x, cursor: d.nextCursor, total: d.total, loadingMore: false }));
     } catch (err) {

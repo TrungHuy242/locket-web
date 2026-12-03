@@ -13,6 +13,7 @@ import { useApp } from '../store.js';
 import { ui } from '../ui/overlays.jsx';
 import { Spinner } from '../ui/kit.jsx';
 import { ErrorBoundary } from '../components/AppStatus.jsx';
+import { CameraControls } from '../components/camera/CameraControls.jsx';
 import { centerCrop, filteredCanvas } from '../lib/filters.js';
 import { createLiveFaceTracker, drawLookOnSquareCanvas, getLookThumbUrl } from '../lib/cameraLooks.js';
 import { getCameraTheme, renderThemedPhotoCanvas } from '../lib/cameraThemes.js';
@@ -1759,7 +1760,7 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
           >
             <span className="vf-focus-reticle" aria-hidden="true" />
             <div className={`vf-exp-wrap ${focusBox.x > 68 ? 'left' : 'right'}`}>
-              <span className="vf-exp-sun" aria-hidden="true">☀</span>
+              <span className="vf-exp-sun" aria-hidden="true"><Icon name="sun" size={14} strokeWidth={2.2} /></span>
               <input
                 type="range"
                 min="-1"
@@ -2108,32 +2109,32 @@ export function CameraPage({ active, latest, secondLatest, onPreviewChange, onOp
         }}
       />
 
-      <div className="cam-controls" data-when="capture">
-        <button type="button" className="cam-side cam-card-picker pressable" aria-label={mode === 'booth' ? 'Chọn 2–6 ảnh ghép Photobooth' : 'Chọn ảnh hoặc video từ thư viện'}
-          onClick={() => (mode === 'booth' ? boothFileRef.current?.click() : fileRef.current?.click())}>
-          <span className="photo-stack-back" aria-hidden="true">
-            {(secondLatest?.image || latest?.image) ? <img src={thumb(secondLatest?.image || latest?.image, 128)} alt="" /> : null}
-          </span>
-          <span className="photo-stack-front">
-            {latest?.image ? <img src={thumb(latest.image, 128)} alt="" /> : <Icon name="gallery" />}
-          </span>
-        </button>
-        <button ref={shutterRef} type="button" className={`shutter ${recording ? 'recording' : ''} ${mode === 'booth' ? 'booth' : ''} ${run && !run.manual ? 'running' : ''}`}
-          aria-label={mode === 'booth' ? `Chụp photobooth ${booth.shots} ảnh` : 'Chạm để chụp, giữ để quay video'}
-          onPointerDown={onShutterDown} onPointerUp={() => release(false)} onPointerCancel={() => release(true)}
-          onContextMenu={(e) => e.preventDefault()}
-          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (mode === 'booth') runBooth(); else triggerPhoto(); } }}>
-          <svg className="ring" viewBox="0 0 88 88"><circle ref={ringRef} cx="44" cy="44" r="42" strokeDasharray={RING} strokeDashoffset={RING} /></svg>
-        </button>
-        <button type="button" key={spin} className={`cam-side flip ${spin ? 'spin' : ''}`} aria-label="Đổi camera" onClick={flip}><Icon name="flip" /></button>
-      </div>
-      <div className="cam-controls" data-when="preview">
-        <button type="button" className="cam-side" aria-label="Chụp lại" onClick={exitPreview}><Icon name="close" /></button>
-        <button type="button" className="send-btn pressable" aria-label="Gửi" onClick={send}>
-          <Icon name="send" />
-        </button>
-        <button type="button" className="cam-side" aria-label="Kiểu chú thích" onClick={openStyles}><Icon name="textStyle" /></button>
-      </div>
+      <CameraControls
+        mode={mode}
+        boothShotsCount={booth.shots}
+        latest={latest}
+        secondLatest={secondLatest}
+        shutterRef={shutterRef}
+        ringRef={ringRef}
+        ringCircumference={RING}
+        recording={recording}
+        run={run}
+        spin={spin}
+        onPickGallery={() => (mode === 'booth' ? boothFileRef.current?.click() : fileRef.current?.click())}
+        onShutterDown={onShutterDown}
+        onShutterRelease={release}
+        onShutterKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (mode === 'booth') runBooth();
+            else triggerPhoto();
+          }
+        }}
+        onFlip={flip}
+        onExitPreview={exitPreview}
+        onSend={send}
+        onOpenStyles={openStyles}
+      />
 
       <button type="button" className="history-btn" data-when="capture" onClick={onOpenHistory}>
         <span className="row">

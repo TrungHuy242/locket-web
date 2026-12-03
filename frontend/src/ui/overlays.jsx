@@ -212,11 +212,11 @@ function Popover({ item }) {
   );
 }
 
-const TOAST_ICONS = {
-  success: <path d="M5 12.5l4.2 4.2L19 7" />,
-  error: <path d="M7 7l10 10M17 7L7 17" />,
-  warning: <><path d="M12 6.5v7" /><path d="M12 17.6v.1" /></>,
-  info: <><path d="M12 11v6.5" /><path d="M12 6.8v.1" /></>,
+const TOAST_ICON_NAMES = {
+  success: 'check',
+  error: 'closeSm',
+  warning: 'warning',
+  info: 'info',
 };
 
 // Tap to dismiss, or flick it up.
@@ -224,7 +224,7 @@ function Toast({ item }) {
   const on = useEntered(item.closing);
   const start = useRef(null);
   const [dy, setDy] = useState(0);
-  const type = TOAST_ICONS[item.type] ? item.type : 'info';
+  const type = TOAST_ICON_NAMES[item.type] ? item.type : 'info';
   return (
     <div className={`toast ${type} ${on ? 'in' : ''} ${start.current != null ? 'drag' : ''}`}
       role={type === 'error' ? 'alert' : 'status'} aria-live={type === 'error' ? 'assertive' : 'polite'}
@@ -234,7 +234,7 @@ function Toast({ item }) {
       onPointerUp={() => { start.current = null; setDy(0); item.close(); }}
       onPointerCancel={() => { start.current = null; setDy(0); }}>
       <span className="toast-ic" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">{TOAST_ICONS[type]}</svg>
+        <Icon name={TOAST_ICON_NAMES[type]} size={15} strokeWidth={2.4} />
       </span>
       <span className="toast-text">{item.text}</span>
     </div>

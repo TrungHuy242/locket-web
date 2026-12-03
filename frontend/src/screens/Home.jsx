@@ -3,6 +3,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Avatar, GoldBadgeMark } from '../components/Avatar.jsx';
+import { TopNavigation } from '../components/layout/TopNavigation.jsx';
+import { CameraBottomDock, FeedBottomDock } from '../components/layout/BottomNavigation.jsx';
+import { EmptyState } from '../components/common/EmptyState.jsx';
 import { getCameraTheme } from '../lib/cameraThemes.js';
 import { Icon } from '../lib/icons.jsx';
 import { ago, directImageUrl, downloadBlob, prefetchAndDecodeImage, thumb, vibrate } from '../lib/format.js';
@@ -676,10 +679,38 @@ export function Home({ under }) {
 
   let emptyBody;
   if (!visible.length) {
-    if (!feed.loaded) emptyBody = <div className="feed-boot-shimmer" aria-hidden="true" />;
-    else if (feed.error) emptyBody = <><b>Không tải được bảng tin</b>{feed.error}<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={() => { setFeed((f) => ({ ...f, loaded: false, error: null })); loadFeed({ refresh: true }); }}>Thử lại</button></>;
-    else if (filterUid && loadedCount < feed.total) emptyBody = <><b>Chưa thấy khoảnh khắc nào</b>Chưa có trong {loadedCount} khoảnh khắc đã tải.<br /><button type="button" className="btn btn-dark btn-sm" style={{ marginTop: 16 }} onClick={loadMore}>Xem thêm</button></>;
-    else emptyBody = <><b>Chưa có khoảnh khắc nào</b>Chụp một tấm ảnh hoặc thêm bạn bè để bắt đầu.</>;
+    if (!feed.loaded) {
+      emptyBody = <div className="feed-boot-shimmer" aria-hidden="true" />;
+    } else if (feed.error) {
+      emptyBody = (
+        <EmptyState
+          icon="warning"
+          tone="error"
+          title="Không tải được bảng tin"
+          text={feed.error}
+          action="Thử lại"
+          onAction={() => { setFeed((f) => ({ ...f, loaded: false, error: null })); loadFeed({ refresh: true }); }}
+        />
+      );
+    } else if (filterUid && loadedCount < feed.total) {
+      emptyBody = (
+        <EmptyState
+          icon="camera"
+          title="Chưa thấy khoảnh khắc nào"
+          text={`Chưa có trong ${loadedCount} khoảnh khắc đã tải.`}
+          action="Xem thêm"
+          onAction={loadMore}
+        />
+      );
+    } else {
+      emptyBody = (
+        <EmptyState
+          icon="camera"
+          title="Chưa có khoảnh khắc nào"
+          text="Chụp một tấm ảnh hoặc thêm bạn bè để bắt đầu chia sẻ."
+        />
+      );
+    }
   }
 
   return (
@@ -710,52 +741,31 @@ export function Home({ under }) {
               <section key={m.id} className="page page-moment" data-id={m.id} aria-hidden="true" />
             )
           ))
-          : <section className="page page-empty"><div className="empty">{emptyBody}</div></section>}
+          : <section className="page page-empty">{emptyBody}</section>}
       </div>
 
-      {/* Native iOS Topbar: Left Megaphone/Updates · Center Friends/Filter Pill · Right User Avatar */}
-      <header className="topbar">
-        <button type="button" data-act="updates" className="topbar-circle pressable" aria-label="Thông báo & Cập nhật" onClick={() => nav.openRoot('notifications')}>
-          <Icon name="megaphone" />
-          {notifUnread ? <i className="badge">{notifUnread > 9 ? '9+' : notifUnread}</i> : null}
-        </button>
-        <div className="topbar-center">
-          <button type="button" className="pill pill-friends" onClick={openFriends}><Icon name="people" />{friends.length ? `${friends.length} người bạn` : 'Thêm bạn bè'}</button>
-          <button type="button" className="pill pill-filter" onClick={(e) => openFilter(e.currentTarget)}>
-            <span className="name-with-badge">
-              {filterLabel}
-              {who ? <GoldBadgeMark user={who} size={15} /> : null}
-            </span>
-            <Icon name="chevDown" />
-          </button>
-          {settings.ghostView && view === 'feed' ? (
-            <span className="ghost-view-pill" title="Chế độ Ghost View đang bật — xem ảnh bạn bè không gửi thông báo đã xem">
-              <Icon name="ghost" /> Ẩn danh
-            </span>
-          ) : null}
-        </div>
-        <button type="button" data-act="profile" className="topbar-avatar-btn pressable" aria-label="Hồ sơ" onClick={() => nav.openRoot('profile')}>
-          <Avatar user={user} goldBadge={showGoldBadge} />
-        </button>
-      </header>
+      <TopNavigation
+        user={user}
+        showGoldBadge={showGoldBadge}
+        friendsCount={friends.length}
+        notifUnread={notifUnread}
+        view={view}
+        who={who}
+        filterLabel={filterLabel}
+        ghostView={settings.ghostView}
+        onOpenNotifications={() => nav.openRoot('notifications')}
+        onOpenFriends={openFriends}
+        onOpenFilter={openFilter}
+        onOpenProfile={() => nav.openRoot('profile')}
+      />
 
-      {/* Bottom Floating 3-Tab Pill Dock on Camera (Mobile) */}
-      <nav className="camera-dock" aria-label="Điều hướng nhanh">
-        <div className="dock-pill">
-          <button type="button" className="dock-tab pressable" aria-label="Kỷ niệm" onClick={() => nav.openRoot('memories')}>
-            <Icon name="calendar" />
-          </button>
-          <button type="button" className="dock-tab active pressable" aria-label="Máy ảnh" onClick={() => goTo(0)}>
-            <Icon name="homeFill" />
-          </button>
-          {chatEnabled ? (
-            <button type="button" className="dock-tab pressable" aria-label="Tin nhắn" onClick={() => nav.openRoot('chat')}>
-              <Icon name="chat" />
-              {unread ? <i className="badge">{unread > 9 ? '9+' : unread}</i> : null}
-            </button>
-          ) : null}
-        </div>
-      </nav>
+      <CameraBottomDock
+        chatEnabled={chatEnabled}
+        unread={unread}
+        onOpenMemories={() => nav.openRoot('memories')}
+        onGoCamera={() => goTo(0)}
+        onOpenChat={() => nav.openRoot('chat')}
+      />
 
       <footer className="feedbar">
         {current && !current.mine ? (
@@ -790,22 +800,15 @@ export function Home({ under }) {
             {activity[current.id]?.summary?.length ? <span className="act-emojis">{activity[current.id].summary.slice(0, 4).map((x) => x.emoji).join('')}</span> : null}
           </button>
         ) : null}
-        <nav className="feednav">
-          <button type="button" data-act="grid" className="dock-circle pressable" aria-label="Tất cả khoảnh khắc" onClick={() => setGrid(true)}><Icon name="grid" /></button>
-          <div className="dock-pill feed-dock-pill">
-            <button type="button" data-act="memories" className="dock-tab pressable" aria-label="Kỷ niệm" onClick={() => nav.openRoot('memories')}>
-              <Icon name="calendar" />
-            </button>
-            <button type="button" className="shutter-mini pressable" aria-label="Về camera" onClick={() => goTo(0)} />
-            {chatEnabled ? (
-              <button type="button" data-act="chat" className="dock-tab pressable" aria-label="Tin nhắn" onClick={() => nav.openRoot('chat')}>
-                <Icon name="chat" />
-                {unread ? <i className="badge">{unread > 9 ? '9+' : unread}</i> : null}
-              </button>
-            ) : null}
-          </div>
-          <button type="button" className="dock-circle pressable" aria-label="Chia sẻ & Tùy chọn" onClick={openMore}><Icon name="share" /></button>
-        </nav>
+        <FeedBottomDock
+          chatEnabled={chatEnabled}
+          unread={unread}
+          onOpenGrid={() => setGrid(true)}
+          onOpenMemories={() => nav.openRoot('memories')}
+          onGoCamera={() => goTo(0)}
+          onOpenChat={() => nav.openRoot('chat')}
+          onOpenMore={openMore}
+        />
       </footer>
 
       <div className="pager-arrows">

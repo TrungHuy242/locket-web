@@ -11,7 +11,7 @@ const DEFAULTS = {
   notifications: true,
   browserAlerts: false,
   recordAudio: false,
-  theme: 'system',
+  theme: 'dark',
   goldBadge: true,
   appIcon: 'classic',
   cameraTheme: 'classic',

@@ -1,130 +1,241 @@
-/* Design tokens. Every colour in the app comes from here, so Light and Dark mode are one switch.
+/* ==========================================================================
+ * iOS Design System Tokens — Locket Web
+ * Apple SF Pro system typography, OLED dark surfaces, unified spacing & radii.
  *
- * Theme: <html data-theme="dark|light"> (Settings > Giao diện; "Tự động" follows the system).
- * The camera, the feed and the full-screen photo viewer always stay dark, like the Locket app and
- * the iPhone Camera: those subtrees re-declare the dark tokens (.force-dark list below). */
+ * Theme: <html data-theme="dark|light"> (Settings > Giao diện; "Tự động" follows system).
+ * Camera, feed, and full-screen photo viewer remain dark (.force-dark / .home / .mem-viewer).
+ * ========================================================================== */
 
-:root, .force-dark, .home, .mem-viewer {
+:root, .force-dark, .home, .mem-viewer, .auth {
   color-scheme: dark;
-  /* backgrounds */
-  --bg: #000;
-  --bg-elevated: #161617;          /* sheets, dialogs on phones */
-  --surface: #1c1c1e;              /* grouped cells, cards */
-  --surface-2: #2a2a2c;            /* secondary fills: chips, inputs, bubbles */
-  --surface-3: #3a3a3c;
-  --chip: #2b2b2d;
-  --glass: rgba(44, 44, 46, .82);  /* toasts, floating bars (with blur) */
-  --alert-bg: rgba(37, 37, 39, .96);
-  --popover-bg: #262628;
-  --overlay: rgba(0, 0, 0, .55);
-  /* text */
-  --text: #fff;
-  --label: #fff;
-  --label-2: #d6d6da;
-  --muted: #9a9a9e;
-  --faint: #636366;
-  --placeholder: #8e8e93;
-  --icon-2: #c9c9ce;
-  /* lines and states */
-  --line: rgba(255, 255, 255, .08);
-  --separator: rgba(255, 255, 255, .16);
-  --hover: rgba(255, 255, 255, .05);
-  --press: rgba(255, 255, 255, .09);
-  --shadow: 0 10px 34px rgba(0, 0, 0, .5);
-  /* brand + semantic */
-  --gold: var(--custom-gold, #ffc629);
-  --gold-press: var(--custom-gold-press, #e5b01f);
-  --gold-text: var(--custom-gold-text-dark, #ffc629);            /* gold used as text: needs a darker shade on white */
-  --gold-soft: var(--custom-gold-soft-dark, rgba(255, 198, 41, .16));
-  --on-gold: var(--custom-on-gold, #111);
-  --danger: #ff453a;
-  --danger-soft: rgba(255, 69, 58, .16);
-  --success: #30d158;
-  --warning: #ff9f0a;
-  --info: #0a84ff;
-  --blue: #0a84ff;
-  /* components */
-  --bubble-mine: #e9e9eb;
-  --bubble-mine-text: #111;
-  --chip-on: #fff;
-  --chip-on-text: #111;
-  --switch-off: #39393d;
-  --avatar-bg: #3b3b3e;
-  --avatar-text: #d6d6da;
-  --skeleton: #1f1f21;
-  --skeleton-shine: rgba(255, 255, 255, .06);
+
+  /* ---- Core iOS Color System ---- */
+  --ios-background: #000000;
+  --ios-surface: #1C1C1E;
+  --ios-surface-secondary: #2C2C2E;
+  --ios-surface-tertiary: #3A3A3C;
+  --ios-separator: rgba(255, 255, 255, 0.12);
+  --ios-text-primary: #FFFFFF;
+  --ios-text-secondary: rgba(255, 255, 255, 0.65);
+  --ios-text-tertiary: rgba(255, 255, 255, 0.42);
+  --ios-accent: var(--custom-gold, #FFD84D);
+  --ios-accent-press: var(--custom-gold-press, #E6BE32);
+  --ios-overlay: rgba(0, 0, 0, 0.55);
+
+  /* ---- Semantic Surface & Text Aliases (backward compatible across screens) ---- */
+  --bg: var(--ios-background);
+  --bg-elevated: #141416;
+  --surface: var(--ios-surface);
+  --surface-2: var(--ios-surface-secondary);
+  --surface-3: var(--ios-surface-tertiary);
+  --chip: #2C2C2E;
+  --glass: rgba(36, 36, 38, 0.80);
+  --alert-bg: rgba(34, 34, 36, 0.96);
+  --popover-bg: rgba(38, 38, 40, 0.96);
+  --overlay: var(--ios-overlay);
+
+  --text: var(--ios-text-primary);
+  --label: var(--ios-text-primary);
+  --label-2: rgba(255, 255, 255, 0.86);
+  --muted: var(--ios-text-secondary);
+  --faint: var(--ios-text-tertiary);
+  --placeholder: rgba(235, 235, 245, 0.46);
+  --icon-2: rgba(235, 235, 245, 0.72);
+
+  /* ---- Separators & States ---- */
+  --line: rgba(255, 255, 255, 0.09);
+  --separator: var(--ios-separator);
+  --hover: rgba(255, 255, 255, 0.06);
+  --press: rgba(255, 255, 255, 0.10);
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+
+  /* ---- Brand & Status ---- */
+  --gold: var(--ios-accent);
+  --gold-press: var(--ios-accent-press);
+  --gold-text: var(--custom-gold-text-dark, #FFD84D);
+  --gold-soft: var(--custom-gold-soft-dark, rgba(255, 216, 77, 0.16));
+  --on-gold: var(--custom-on-gold, #111111);
+  --danger: #FF453A;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --success: #30D158;
+  --warning: #FF9F0A;
+  --info: #0A84FF;
+  --blue: #0A84FF;
+
+  /* ---- Component Tokens ---- */
+  --bubble-mine: #FFFFFF;
+  --bubble-mine-text: #111111;
+  --chip-on: #FFFFFF;
+  --chip-on-text: #111111;
+  --switch-off: #39393D;
+  --avatar-bg: #2C2C2E;
+  --avatar-text: rgba(255, 255, 255, 0.82);
+  --skeleton: #1F1F22;
+  --skeleton-shine: rgba(255, 255, 255, 0.07);
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f2f2f7;
-  --bg-elevated: #f2f2f7;
-  --surface: #fff;
-  --surface-2: #e5e5ea;
-  --surface-3: #d1d1d6;
-  --chip: #e5e5ea;
-  --glass: rgba(255, 255, 255, .86);
-  --alert-bg: rgba(242, 242, 247, .97);
-  --popover-bg: #fff;
-  --overlay: rgba(0, 0, 0, .3);
-  --text: #000;
-  --label: #000;
-  --label-2: #3a3a3c;
-  --muted: #6c6c70;
-  --faint: #8e8e93;
-  --placeholder: #8e8e93;
-  --icon-2: #6c6c70;
-  --line: rgba(60, 60, 67, .13);
-  --separator: rgba(60, 60, 67, .26);
-  --hover: rgba(0, 0, 0, .035);
-  --press: rgba(0, 0, 0, .07);
-  --shadow: 0 10px 34px rgba(0, 0, 0, .14);
-  --gold-text: var(--custom-gold-text-light, #9a6c00);
-  --gold-soft: var(--custom-gold-soft-light, rgba(255, 198, 41, .24));
-  --danger: #ff3b30;
-  --danger-soft: rgba(255, 59, 48, .12);
-  --success: #34c759;
-  --warning: #ff9500;
-  --info: #007aff;
-  --blue: #007aff;
-  --bubble-mine: #ffc629;
-  --bubble-mine-text: #111;
-  --chip-on: #000;
-  --chip-on-text: #fff;
-  --switch-off: #e9e9ea;
-  --avatar-bg: #d1d1d6;
-  --avatar-text: #3a3a3c;
-  --skeleton: #e5e5ea;
-  --skeleton-shine: rgba(255, 255, 255, .7);
+  --ios-background: #F2F2F7;
+  --ios-surface: #FFFFFF;
+  --ios-surface-secondary: #E5E5EA;
+  --ios-surface-tertiary: #D1D1D6;
+  --ios-separator: rgba(60, 60, 67, 0.18);
+  --ios-text-primary: #000000;
+  --ios-text-secondary: rgba(60, 60, 67, 0.65);
+  --ios-text-tertiary: rgba(60, 60, 67, 0.42);
+  --ios-overlay: rgba(0, 0, 0, 0.32);
+
+  --bg: var(--ios-background);
+  --bg-elevated: #F2F2F7;
+  --surface: var(--ios-surface);
+  --surface-2: var(--ios-surface-secondary);
+  --surface-3: var(--ios-surface-tertiary);
+  --chip: #E5E5EA;
+  --glass: rgba(255, 255, 255, 0.88);
+  --alert-bg: rgba(242, 242, 247, 0.97);
+  --popover-bg: rgba(255, 255, 255, 0.97);
+  --overlay: var(--ios-overlay);
+
+  --text: #000000;
+  --label: #000000;
+  --label-2: #3A3A3C;
+  --muted: rgba(60, 60, 67, 0.65);
+  --faint: #8E8E93;
+  --placeholder: #8E8E93;
+  --icon-2: #6C6C70;
+  --line: rgba(60, 60, 67, 0.12);
+  --separator: var(--ios-separator);
+  --hover: rgba(0, 0, 0, 0.04);
+  --press: rgba(0, 0, 0, 0.08);
+  --shadow: 0 10px 32px rgba(0, 0, 0, 0.14);
+
+  --gold-text: var(--custom-gold-text-light, #9A6C00);
+  --gold-soft: var(--custom-gold-soft-light, rgba(255, 216, 77, 0.24));
+  --danger: #FF3B30;
+  --danger-soft: rgba(255, 59, 48, 0.12);
+  --success: #34C759;
+  --warning: #FF9500;
+  --info: #007AFF;
+  --blue: #007AFF;
+  --bubble-mine: #FFD84D;
+  --bubble-mine-text: #111111;
+  --chip-on: #000000;
+  --chip-on-text: #FFFFFF;
+  --switch-off: #E9E9EA;
+  --avatar-bg: #D1D1D6;
+  --avatar-text: #3A3A3C;
+  --skeleton: #E5E5EA;
+  --skeleton-shine: rgba(255, 255, 255, 0.72);
 }
 
-/* the camera, feed and photo viewer stay dark in Light mode too */
+/* Camera, feed, login, and photo viewer always remain true OLED dark in Light mode too */
 :root[data-theme="light"] .home,
 :root[data-theme="light"] .mem-viewer,
+:root[data-theme="light"] .auth,
 :root[data-theme="light"] .force-dark {
   color-scheme: dark;
-  --bg: #000; --bg-elevated: #161617; --surface: #1c1c1e; --surface-2: #2a2a2c; --surface-3: #3a3a3c; --chip: #2b2b2d;
-  --glass: rgba(44, 44, 46, .82); --popover-bg: #262628; --overlay: rgba(0, 0, 0, .55);
-  --text: #fff; --label: #fff; --label-2: #d6d6da; --muted: #9a9a9e; --faint: #636366; --placeholder: #8e8e93; --icon-2: #c9c9ce;
-  --line: rgba(255, 255, 255, .08); --separator: rgba(255, 255, 255, .16); --hover: rgba(255, 255, 255, .05); --press: rgba(255, 255, 255, .09);
-  --gold-text: var(--custom-gold-text-dark, #ffc629); --gold-soft: var(--custom-gold-soft-dark, rgba(255, 198, 41, .16)); --danger: #ff453a; --danger-soft: rgba(255, 69, 58, .16);
-  --bubble-mine: #e9e9eb; --chip-on: #fff; --chip-on-text: #111; --avatar-bg: #3b3b3e; --avatar-text: #d6d6da;
-  --skeleton: #1f1f21; --skeleton-shine: rgba(255, 255, 255, .06);
+  --ios-background: #000000;
+  --ios-surface: #1C1C1E;
+  --ios-surface-secondary: #2C2C2E;
+  --ios-surface-tertiary: #3A3A3C;
+  --ios-separator: rgba(255, 255, 255, 0.12);
+  --ios-text-primary: #FFFFFF;
+  --ios-text-secondary: rgba(255, 255, 255, 0.65);
+  --ios-overlay: rgba(0, 0, 0, 0.55);
+
+  --bg: #000000;
+  --bg-elevated: #141416;
+  --surface: #1C1C1E;
+  --surface-2: #2C2C2E;
+  --surface-3: #3A3A3C;
+  --chip: #2C2C2E;
+  --glass: rgba(36, 36, 38, 0.80);
+  --popover-bg: rgba(38, 38, 40, 0.96);
+  --overlay: rgba(0, 0, 0, 0.55);
+  --text: #FFFFFF;
+  --label: #FFFFFF;
+  --label-2: rgba(255, 255, 255, 0.86);
+  --muted: rgba(255, 255, 255, 0.65);
+  --faint: rgba(255, 255, 255, 0.42);
+  --placeholder: rgba(235, 235, 245, 0.46);
+  --icon-2: rgba(235, 235, 245, 0.72);
+  --line: rgba(255, 255, 255, 0.09);
+  --separator: rgba(255, 255, 255, 0.12);
+  --hover: rgba(255, 255, 255, 0.06);
+  --press: rgba(255, 255, 255, 0.10);
+  --gold-text: var(--custom-gold-text-dark, #FFD84D);
+  --gold-soft: var(--custom-gold-soft-dark, rgba(255, 216, 77, 0.16));
+  --danger: #FF453A;
+  --danger-soft: rgba(255, 69, 58, 0.16);
+  --bubble-mine: #FFFFFF;
+  --bubble-mine-text: #111111;
+  --chip-on: #FFFFFF;
+  --chip-on-text: #111111;
+  --avatar-bg: #2C2C2E;
+  --avatar-text: rgba(255, 255, 255, 0.82);
+  --skeleton: #1F1F22;
+  --skeleton-shine: rgba(255, 255, 255, 0.07);
   color: var(--text);
 }
 
 :root {
-  --ease-ios: cubic-bezier(.32, .72, 0, 1);
-  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
-  --font: ui-rounded, "SF Pro Rounded", "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --sat: max(env(safe-area-inset-top, 0px), 10px);     /* safe area top */
-  --sab: max(env(safe-area-inset-bottom, 0px), 10px);  /* safe area bottom */
-  /* radii and spacing scale */
-  --r-sm: 10px; --r-md: 14px; --r-lg: 20px; --r-xl: 28px; --r-pill: 999px;
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+  /* ---- Motion Curves & Durations ---- */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+  --dur-fast: 160ms;
+  --dur-base: 220ms;
+  --dur-sheet: 380ms;
+
+  /* ---- Apple iOS System Typography (SF Pro on iOS/macOS, clean Vietnamese fallback elsewhere) ---- */
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-system: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+
+  --fs-title: 22px;
+  --fs-page-title: 18px;
+  --fs-section: 16px;
+  --fs-body: 15px;
+  --fs-secondary: 14px;
+  --fs-caption: 13px;
+  --fs-btn: 15px;
+  --fs-time: 12px;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* ---- Safe Area Insets ---- */
+  --sat: max(env(safe-area-inset-top, 0px), 8px);
+  --sab: max(env(safe-area-inset-bottom, 0px), 8px);
+
+  /* ---- Consistent Spacing Scale (4 / 8 / 12 / 16 / 20 / 24 / 32) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* ---- Layered Border Radii ---- */
+  --r-ctrl: 12px;       /* small controls: 10-12px */
+  --r-card: 18px;       /* standard cards & grouped sections: 16-20px */
+  --r-card-lg: 26px;    /* large cards, sheets, viewers: 22-28px */
+  --r-circle: 50%;      /* circular buttons & avatars */
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 26px;
+  --r-pill: 999px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.spinner), *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  *:not(.spinner), *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

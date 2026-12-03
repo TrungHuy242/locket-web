@@ -361,9 +361,11 @@ export function Notifications({ view }) {
         {loading && !error && filter !== 'rollcall' ? <SkeletonList rows={8} avatar={48} thumb /> : null}
         {!data && error && filter !== 'rollcall' ? <StateView icon="bell" tone="error" title="Không tải được thông báo" text={error} action="Thử lại" onAction={() => refresh(true)} /> : null}
         {!loading && !shown.length && filter !== 'rollcall' ? (
-          <div className="empty nt-empty"><span className="nt-empty-ic"><Icon name="bell" /></span>
-            <b>{filter === 'all' ? 'Chưa có thông báo nào' : 'Không có thông báo loại này'}</b>
-            <p>Cảm xúc, câu trả lời, tin nhắn và lời mời kết bạn trong {data.windowDays} ngày gần nhất sẽ hiện ở đây.</p></div>
+          <StateView
+            icon="bell"
+            title={filter === 'all' ? 'Chưa có thông báo nào' : 'Không có thông báo loại này'}
+            text={`Cảm xúc, câu trả lời, tin nhắn và lời mời kết bạn trong ${data?.windowDays || 14} ngày gần nhất sẽ hiện ở đây.`}
+          />
         ) : null}
 
         {sections.map((s) => (

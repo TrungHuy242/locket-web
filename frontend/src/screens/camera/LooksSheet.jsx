@@ -282,7 +282,7 @@ export function LooksSheet({ activeLook, onSelect, onApplyAiLook, onClose }) {
                           onClick={(e) => removeCustom(e, item)}
                           onKeyDown={(e) => { if (e.key === 'Enter') removeCustom(e, item); }}
                         >
-                          ×
+                          <Icon name="closeSm" size={12} strokeWidth={2.5} />
                         </i>
                       ) : null}
                     </span>

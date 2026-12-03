@@ -81,8 +81,8 @@ function AdminGate({ status, onUnlocked, onClose }) {
           </Button>
         </form>
         {onClose ? (
-          <button type="button" className="link" style={{ marginTop: 12 }} onClick={onClose}>
-            ← Quay lại ứng dụng
+          <button type="button" className="link" style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={onClose}>
+            <Icon name="arrowLeft" size={16} /> Quay lại ứng dụng
           </button>
         ) : null}
       </div>

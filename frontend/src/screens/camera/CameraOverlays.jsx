@@ -535,7 +535,7 @@ export function CaptionEditor({
       ) : null}
       <div className={`caption-edit ${isColored(preset) ? 'colored' : ''} ${musicPlaying ? 'playing' : ''}`} style={preset ? overlayStyle(preset) : undefined} onClick={() => captionRef.current?.focus()}>
         <PresetIcon icon={preset?.icon} />
-        {typeof preset?.rating === 'number' ? <span className="rate">★ {preset.rating}</span> : null}
+        {typeof preset?.rating === 'number' ? <span className="rate"><Icon name="starFill" size={13} /> {preset.rating}</span> : null}
         <span ref={captionRef} className="txt" contentEditable suppressContentEditableWarning spellCheck={false} data-placeholder={placeholder}
           onFocus={(e) => { setTimeout(() => e.target?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }), 180); }}
           onInput={onCaptionInput}

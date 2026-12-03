@@ -202,10 +202,10 @@ export function FriendsPanel({ sheet = false, close }) {
         <>
           <div className="section-label"><Icon name="link" /> Mời bạn bè qua ứng dụng khác</div>
           <div className="apps">
-            <button type="button" className="app" onClick={openQrScannerSheet}><i><Icon name="qrScan" /></i>Quét QR</button>
-            <button type="button" className="app" onClick={() => shareVia('share')}><i><Icon name="messenger" /></i>Chia sẻ</button>
-            <button type="button" className="app" onClick={() => shareVia('sms')}><i><Icon name="sms" /></i>Tin nhắn</button>
-            <button type="button" className="app" onClick={() => shareVia('copy')}><i><Icon name="copy" /></i>Sao chép</button>
+            <button type="button" className="app pressable" onClick={openQrScannerSheet}><i><Icon name="qrScan" /></i>Quét QR</button>
+            <button type="button" className="app pressable" onClick={() => shareVia('share')}><i><Icon name="share2" /></i>Chia sẻ</button>
+            <button type="button" className="app pressable" onClick={() => shareVia('sms')}><i><Icon name="chat" /></i>Tin nhắn</button>
+            <button type="button" className="app pressable" onClick={() => shareVia('copy')}><i><Icon name="copy" /></i>Sao chép</button>
           </div>
         </>
       ) : null}
@@ -232,10 +232,14 @@ export function FriendsPanel({ sheet = false, close }) {
           if (choice === 'profile') open(u);
           if (choice === 'remove') friendActions.remove(u);
           if (choice === 'block') friendActions.block(u);
-        }}><Icon name="closeSm" /></button>
+        }}><Icon name="moreHorizontal" /></button>
       )))}
       {friendsLoaded && !filtered.length ? (
-        <div className="empty">{q ? `Không có bạn bè nào khớp "${query.trim()}".` : 'Bạn chưa có người bạn nào. Tìm theo tên người dùng hoặc gửi liên kết mời ở trên.'}</div>
+        <StateView
+          icon={q ? 'search' : 'people'}
+          title={q ? 'Không tìm thấy bạn bè' : 'Chưa có bạn bè nào'}
+          text={q ? `Không có ai khớp với "${query.trim()}".` : 'Tìm theo @username hoặc gửi liên kết mời ở trên.'}
+        />
       ) : null}
 
       {outgoing.length && !q ? (
